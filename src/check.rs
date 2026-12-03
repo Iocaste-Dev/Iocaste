@@ -261,6 +261,13 @@ fn root_ident(e: &Expr) -> Option<&str> {
     }
 }
 
+/// Every identifier a block mentions (used to find what a `spawn` block captures).
+pub fn collect_idents(b: &Block) -> Vec<String> {
+    let mut v = Vec::new();
+    collect_block(b, &mut v);
+    v.into_iter().map(|x| x.0).collect()
+}
+
 fn collect_block(b: &Block, out: &mut Vec<(String, u32, u32)>) {
     for s in &b.stmts {
         collect_stmt(s, out);

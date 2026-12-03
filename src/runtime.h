@@ -7,6 +7,7 @@
 #include <math.h>
 #include <ctype.h>
 #include <errno.h>
+#include <pthread.h>
 
 typedef const char *ioc_string;
 typedef struct { int64_t length; ioc_string *items; } ioc_strarr;

@@ -1,10 +1,11 @@
-# Iocaste (`.ioc`): v0.0.3-alpha
+# Iocaste (`.ioc`): v0.1.0-alpha
 
 A high-level, OOP-first language that compiles to native code with Rust-style ownership instead of a
 garbage collector. C#-family syntax with TypeScript-style types (`name: Type`).
 
-**Status:** the front-end exists (lexer, parser, AST, diagnostics). It can read and validate Iocaste code,
-but it cannot run it yet. Type checking is v0.0.3, `ioc run` is v0.0.5. See `docs/` for the full spec and roadmap.
+**Status:** `ioc check` validates syntax, names, types and ownership. `ioc run` already builds and runs programs
+made of classes (fields, constructors, methods, automatic freeing of objects), numbers, strings, loops and calls. Enums with data, `match`, `Result`/`Option` and `?` work too. Inheritance, interfaces and generics come next.
+Try it: `ioc run examples/results.ioc` or `ioc run examples/objects.ioc`. New here? `ioc install` then `ioc doctor`; all commands are in `docs/CLI.md`. See `docs/` for the spec and roadmap.
 
 ## What you need
 
@@ -77,7 +78,7 @@ iocaste/
     dump.rs       tree printer (ioc ast)
     main.rs       the `ioc` command
   tests/parser.rs
-  examples/       hello.ioc, features.ioc
+  examples/       hello.ioc, tasks.ioc, shapes.ioc, ...
   docs/           language specification
   GRAMMAR.md      what the parser accepts
   CHANGELOG.md
@@ -88,9 +89,15 @@ iocaste/
 | Version | Goal |
 |---|---|
 | v0.0.2 | Lexer, parser, AST, `ioc check/ast/tokens/new` |
-| **v0.0.3 (now)** | Name resolution + type checker (`ioc check` finds undefined names, type errors, non-exhaustive `match`) |
-| v0.0.4 | Borrow checker (ownership, `ref`, `mut ref`) |
-| v0.0.5 | C backend: Hello World runs, `ioc build` / `ioc run` |
-| v0.0.6 | Standard library core |
-| v0.1.0 | Generics, interfaces, Result/Option, tasks and channels |
+| v0.0.3 | Name resolution + type checker (`ioc check` finds undefined names, type errors, non-exhaustive `match`) |
+| v0.0.4 | Ownership: moves, `ref` / `mut ref` borrow rules |
+| v0.0.5 | C backend: `ioc build` / `ioc run` for the static-method subset |
+| v0.0.6 | Toolchain commands: `install`, `add`, `doctor`, `update`, clusters from folders |
+| v0.0.7 | Objects in the backend: classes, `new`, automatic freeing of objects |
+| v0.0.8 | Enums, `match`, `Result` / `Option`, `?`, `??` in the backend |
+| v0.0.9 | Inheritance, abstract classes, interfaces, virtual calls; `ioc` fetches its own compiler |
+| v0.0.10 | `List<T>` that owns its elements, `for ... in` over lists and arguments |
+| v0.0.11 | Generic classes and methods |
+| v0.0.12 | `shared<T>` (reference-counted shared ownership) |
+| **v0.1.0 (now)** | Tasks (`spawn`) and `Channel<T>` on real threads. Every example now builds and runs |
 | v0.2.0+ | Desktop, Web (WASM), Android, backends, Clusters (API, WebSocket, game), IDE support |

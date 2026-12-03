@@ -1,0 +1,56 @@
+// Iocaste v0.0.13-alpha: spawn and Channel<T>.
+//   ioc run examples/tasks.ioc
+namespace Tasks;
+
+import Ioc.Console;
+
+public class Counter {
+    public hits: int;
+    public constructor() { this.hits = 0; }
+    public bump(): void { hits += 1; }
+}
+
+public class Program {
+    public static main(args: string[]): int {
+        // Four workers send their share into one channel.
+        let ch = new Channel<int>();
+        let a = spawn { for (var i = 0; i < 1000; i++) { ch.send(i); } };
+        let b = spawn { for (var j = 1000; j < 2000; j++) { ch.send(j); } };
+        let c = spawn { for (var k = 2000; k < 3000; k++) { ch.send(k); } };
+        let d = spawn { for (var m = 3000; m < 4000; m++) { ch.send(m); } };
+        a.join();
+        b.join();
+        c.join();
+        d.join();
+        ch.close();
+
+        var total = 0;
+        var count = 0;
+        for (let n in ch) {
+            total += n;
+            count += 1;
+        }
+        Console.println($"received {count} numbers, sum {total}");
+
+        // A producer task and a consumer loop running at the same time.
+        let words = new Channel<string>();
+        spawn {
+            words.send("one");
+            words.send("two");
+            words.send("three");
+            words.close();
+        }
+        for (let w in words) {
+            Console.println(w);
+        }
+
+        // A task works on an object; it is joined at the end of the scope, before the object is freed.
+        let counter = new Counter();
+        let t = spawn {
+            for (var x = 0; x < 100; x++) { counter.bump(); }
+        };
+        t.join();
+        Console.println($"hits {counter.hits}");
+        return 0;
+    }
+}

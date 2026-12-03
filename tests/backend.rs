@@ -27,6 +27,28 @@ fn run_asan(src: &str) -> (i32, String, String) {
     run_with(src, true)
 }
 
+/// Built with ThreadSanitizer: a data race fails the run. Returns None when this machine cannot build with it.
+fn run_tsan(src: &str) -> Option<(i32, String, String)> {
+    let c = compile(src).expect("must compile");
+    let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!("iocaste-tsan-{}-{}", std::process::id(), n));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (cp, ep) = (dir.join("p.c"), dir.join("p"));
+    std::fs::write(&cp, c).unwrap();
+    let o = Command::new("cc").args(["-fsanitize=thread", "-O1", "-fwrapv", "-w", "-o"]).arg(&ep).arg(&cp).arg("-lm").arg("-pthread").output().unwrap();
+    if !o.status.success() {
+        let _ = std::fs::remove_dir_all(&dir);
+        return None;
+    }
+    let r = Command::new(&ep).output().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    // some kernels refuse TSan's memory layout; that is not a race
+    if String::from_utf8_lossy(&r.stderr).contains("unexpected memory mapping") {
+        return None;
+    }
+    Some((r.status.code().unwrap_or(-1), String::from_utf8_lossy(&r.stdout).to_string(), String::from_utf8_lossy(&r.stderr).to_string()))
+}
+
 fn run_with(src: &str, asan: bool) -> (i32, String, String) {
     let c = compile(src).expect("must compile");
     let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -36,7 +58,7 @@ fn run_with(src: &str, asan: bool) -> (i32, String, String) {
     let ep = dir.join("p");
     std::fs::write(&cp, c).unwrap();
     let sanitize: &[&str] = if asan { &["-fsanitize=address,undefined", "-g"] } else { &[] };
-    let o = Command::new("cc").args(sanitize).args(["-O1", "-fwrapv", "-Wall", "-Werror", "-Wno-unused-function", "-Wno-unused-variable", "-Wno-unused-but-set-variable", "-Wno-return-type", "-Wno-unused-label", "-o"]).arg(&ep).arg(&cp).arg("-lm").output().unwrap();
+    let o = Command::new("cc").args(sanitize).args(["-O1", "-fwrapv", "-Wall", "-Werror", "-Wno-unused-function", "-Wno-unused-variable", "-Wno-unused-but-set-variable", "-Wno-return-type", "-Wno-unused-label", "-o"]).arg(&ep).arg(&cp).arg("-lm").arg("-pthread").output().unwrap();
     assert!(o.status.success(), "C compile failed:\n{}", String::from_utf8_lossy(&o.stderr));
     let r = Command::new(&ep).env("ASAN_OPTIONS", "detect_leaks=0").output().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
@@ -583,4 +605,70 @@ fn moving_a_shared_handle_into_a_function_does_not_free_the_object_early() {
 fn method_call_on_a_temporary_object_is_refused_not_leaked() {
     let e = compile(&top("", "Console.println(new Res(1).id.toString());")).unwrap_err();
     assert!(e.contains("temporary"), "{}", e);
+}
+
+// ---------------------------------------------------------------- v0.0.13: spawn and Channel<T>
+
+#[test]
+fn tasks_example_runs_clean() {
+    if !have_cc() { return; }
+    let src = std::fs::read_to_string("examples/tasks.ioc").unwrap();
+    let (code, out, err) = run_asan(&src);
+    assert_eq!(code, 0, "{}", err);
+    assert_eq!(out, "received 4000 numbers, sum 7998000\none\ntwo\nthree\nhits 100\n");
+}
+
+#[test]
+fn tasks_example_has_no_data_races() {
+    if !have_cc() { return; }
+    let src = std::fs::read_to_string("examples/tasks.ioc").unwrap();
+    if let Some((code, out, err)) = run_tsan(&src) {
+        assert_eq!(code, 0, "{}", err);
+        assert!(!err.contains("data race"), "{}", err);
+        assert!(out.starts_with("received 4000 numbers"), "{}", out);
+    }
+}
+
+#[test]
+fn hello_example_builds_and_runs() {
+    if !have_cc() { return; }
+    let src = std::fs::read_to_string("examples/hello.ioc").unwrap();
+    let (code, out, err) = run_asan(&src);
+    assert_eq!(code, 0, "{}", err);
+    assert_eq!(out, "Hello, World! Welcome to Iocaste.\nAna: 10\ngot 0\ngot 1\ngot 2\nAge: 42\nAna retired.\n");
+}
+
+#[test]
+fn a_spawned_task_is_joined_before_the_scope_ends() {
+    if !have_cc() { return; }
+    // never joined by hand: leaving the scope must wait for the task, so the counter is complete and still alive
+    let types = "public class Cnt { public n: int; public constructor() { this.n = 0; } destructor() { Console.println($\"cnt {n}\"); } }";
+    let body = "{ var c = new Cnt(); spawn { for (var i = 0; i < 50000; i++) { c.n += 1; } }; } Console.println(\"after\");";
+    let (code, out, err) = run_asan(&top(types, body));
+    assert_eq!(code, 0, "{}", err);
+    assert_eq!(out, "cnt 50000\nafter\n");
+}
+
+#[test]
+fn redeclaring_a_borrowed_name_inside_a_spawn_block_is_refused() {
+    let e = compile(&top("", "var n = 1; spawn { var n = 2; n += 1; }; Console.println($\"{n}\");")).unwrap_err();
+    assert!(e.contains("another name"), "{}", e);
+}
+
+#[test]
+fn channel_of_text_works_across_a_task() {
+    if !have_cc() { return; }
+    let body = "let c = new Channel<string>(); spawn { c.send(\"a\"); c.send(\"b\"); c.close(); }; var s = \"\"; for (let x in c) { s = s + x; } Console.println(s);";
+    let (code, out, err) = run_asan(&top("", body));
+    assert_eq!(code, 0, "{}", err);
+    assert_eq!(out, "ab\n");
+}
+
+#[test]
+fn recv_returns_none_after_close() {
+    if !have_cc() { return; }
+    let body = "let c = new Channel<int>(); c.send(4); c.close(); match (c.recv()) { Some(v) => Console.println($\"{v}\"), None => Console.println(\"none\"), } match (c.recv()) { Some(v) => Console.println($\"{v}\"), None => Console.println(\"none\"), }";
+    let (code, out, err) = run_asan(&top("", body));
+    assert_eq!(code, 0, "{}", err);
+    assert_eq!(out, "4\nnone\n");
 }

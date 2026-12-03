@@ -166,6 +166,10 @@ struct Class<'a> {
     list_elem: Option<CT>,
     /// a `shared<T>` handle: the class it points to
     shared_of: Option<usize>,
+    /// a `Channel<T>`: the element type
+    chan_elem: Option<CT>,
+    /// the handle returned by `spawn`
+    is_task: bool,
     /// for an instance of a generic class: what each type parameter stands for
     subst: Vec<(String, CT)>,
 }
@@ -241,6 +245,9 @@ struct Gen<'a> {
     gmethods: Vec<(usize, &'a MethodDecl)>,
     insts: Vec<(String, Vec<CT>, usize)>,
     minsts: Vec<(usize, Vec<CT>)>,
+    task_fns: String,
+    helper_fns: String,
+    caps: Vec<String>,
 }
 
 impl<'a> Gen<'a> {
@@ -337,6 +344,8 @@ impl<'a> Gen<'a> {
             is_abstract: decl.modifiers.contains(Modifier::Abstract),
             list_elem: None,
             shared_of: None,
+                chan_elem: None,
+                is_task: false,
             subst: subst.clone(),
         });
         self.insts.push((name.to_string(), args, ci));
@@ -409,6 +418,170 @@ impl<'a> Gen<'a> {
         self.file = saved.1;
     }
 
+    /// `spawn { ... }`: the block becomes a thread function; the variables it uses are lent to it.
+    /// The returned task is joined when it is dropped (scope end), so it never outlives what it borrows.
+    fn spawn_expr(&mut self, b: &Block, _span: Span) -> Option<(String, CT)> {
+        let tcls = self.task_class();
+        let mut caps: Vec<(String, CT)> = Vec::new();
+        for n in crate::check::collect_idents(b) {
+            if !caps.iter().any(|c| c.0 == n) {
+                if let Some(ct) = self.lookup(&n) {
+                    caps.push((n, ct));
+                }
+            }
+        }
+        if !self.in_static {
+            if let Some(ci) = self.class {
+                caps.push(("this".to_string(), CT::Obj(ci)));
+            }
+        }
+        let k = self.tmp;
+        self.tmp += 1;
+        // generate the body into its own buffer
+        let saved_out = std::mem::take(&mut self.out);
+        let saved_ind = self.ind;
+        let saved_scopes = std::mem::replace(&mut self.scopes, vec![Scope::default()]);
+        let saved_loops = std::mem::take(&mut self.loop_bases);
+        let saved_ret = self.ret;
+        let saved_caps = std::mem::take(&mut self.caps);
+        self.ret = CT::Void;
+        self.ind = 1;
+        for (n, ct) in &caps {
+            if n != "this" {
+                self.declare(n, if let CT::Obj(i) = ct { CT::Ref(*i) } else { *ct });
+            }
+        }
+        self.caps = caps.iter().map(|c| c.0.clone()).collect();
+        for (n, ct) in &caps {
+            self.line(&format!("{} *ioc_cap_{} = ioc_ctx->c_{};", ct.c(), n, n));
+            self.line(&format!("#define v_{n} (*ioc_cap_{n})", n = n));
+        }
+        self.line("{");
+        self.ind += 1;
+        self.push_scope();
+        for s in &b.stmts {
+            self.stmt(s);
+        }
+        self.pop_scope();
+        self.ind -= 1;
+        self.line("}");
+        for (n, _) in &caps {
+            self.line(&format!("#undef v_{}", n));
+        }
+        let body = std::mem::replace(&mut self.out, saved_out);
+        self.ind = saved_ind;
+        self.scopes = saved_scopes;
+        self.loop_bases = saved_loops;
+        self.ret = saved_ret;
+        self.caps = saved_caps;
+        let mut fields = String::new();
+        for (n, ct) in &caps {
+            fields.push_str(&format!("{} *c_{}; ", ct.c(), n));
+        }
+        if caps.is_empty() {
+            fields.push_str("char ioc_dummy;");
+        }
+        self.task_fns.push_str(&format!(
+            "typedef struct {{ {f} }} ioc_ctx_{k};\nstatic void ioc_task_body_{k}(ioc_ctx_{k} *ioc_ctx) {{\n{body}}}\nstatic void *ioc_task_{k}(void *a) {{ ioc_task_body_{k}((ioc_ctx_{k} *)a); return NULL; }}\n\n",
+            f = fields, k = k, body = body
+        ));
+        let mut set = String::new();
+        for (n, _) in &caps {
+            set.push_str(&format!("ioc_c->c_{n} = &v_{n}; ", n = n));
+        }
+        Some((
+            format!("({{ ioc_ctx_{k} *ioc_c = (ioc_ctx_{k} *)ioc_zalloc(sizeof(ioc_ctx_{k})); {set}ioc_c{t} *ioc_t = (ioc_c{t} *)ioc_zalloc(sizeof(ioc_c{t})); IOC_CLS(ioc_t) = {t}; ioc_t->ctx = ioc_c; if (pthread_create(&ioc_t->th, NULL, ioc_task_{k}, ioc_c)) ioc_panic(\"cannot start a task\"); ioc_t; }})", k = k, set = set, t = tcls),
+            CT::Obj(tcls),
+        ))
+    }
+
+    fn task_class(&mut self) -> usize {
+        if let Some(i) = self.classes.iter().position(|c| c.is_task) {
+            return i;
+        }
+        self.classes.push(Class {
+            name: "Task".into(),
+            file: self.file,
+            span: Span::new(1, 1),
+            fields: Vec::new(),
+            ctors: Vec::new(),
+            dtor: None,
+            base: None,
+            ifaces: Vec::new(),
+            is_interface: false,
+            is_abstract: false,
+            list_elem: None,
+            shared_of: None,
+            chan_elem: None,
+            is_task: true,
+            subst: Vec::new(),
+        });
+        self.classes.len() - 1
+    }
+
+    /// The generated class for `Channel<elem>`, with its thread-safe queue functions.
+    fn chan_of(&mut self, elem: CT) -> Option<usize> {
+        if !Self::payload_ok(elem) {
+            return None;
+        }
+        if let Some(i) = self.classes.iter().position(|c| c.chan_elem == Some(elem)) {
+            return Some(i);
+        }
+        let ci = self.classes.len();
+        self.classes.push(Class {
+            name: format!("Channel<{}>", elem.c()),
+            file: self.file,
+            span: Span::new(1, 1),
+            fields: Vec::new(),
+            ctors: Vec::new(),
+            dtor: None,
+            base: None,
+            ifaces: Vec::new(),
+            is_interface: false,
+            is_abstract: false,
+            list_elem: None,
+            shared_of: None,
+            chan_elem: Some(elem),
+            is_task: false,
+            subst: Vec::new(),
+        });
+        let e = elem.c();
+        self.helper_fns.push_str(&format!(
+r#"static void ioc_chan_send_{ci}(ioc_c{ci} *c, {e} v) {{
+    pthread_mutex_lock(&c->mu);
+    if (c->closed) {{ pthread_mutex_unlock(&c->mu); ioc_panic("send on a closed channel"); }}
+    if (c->n == c->cap) {{
+        int32_t nc = c->cap ? c->cap * 2 : 8;
+        {e} *nb = ({e} *)ioc_alloc(sizeof({e}) * (size_t)nc);
+        for (int32_t i = 0; i < c->n; i++) nb[i] = c->buf[(c->head + i) % c->cap];
+        free(c->buf);
+        c->buf = nb; c->head = 0; c->cap = nc;
+    }}
+    c->buf[(c->head + c->n) % c->cap] = v;
+    c->n++;
+    pthread_cond_signal(&c->cv);
+    pthread_mutex_unlock(&c->mu);
+}}
+static bool ioc_chan_recv_{ci}(ioc_c{ci} *c, {e} *out) {{
+    pthread_mutex_lock(&c->mu);
+    while (c->n == 0 && !c->closed) pthread_cond_wait(&c->cv, &c->mu);
+    if (c->n == 0) {{ pthread_mutex_unlock(&c->mu); return false; }}
+    *out = c->buf[c->head];
+    c->head = (c->head + 1) % c->cap;
+    c->n--;
+    pthread_mutex_unlock(&c->mu);
+    return true;
+}}
+static void ioc_chan_close_{ci}(ioc_c{ci} *c) {{
+    pthread_mutex_lock(&c->mu);
+    c->closed = 1;
+    pthread_cond_broadcast(&c->cv);
+    pthread_mutex_unlock(&c->mu);
+}}
+"#, ci = ci, e = e));
+        Some(ci)
+    }
+
     /// The generated handle class for `shared<T>` (T is a class).
     fn shared_class(&mut self, target: usize) -> Option<usize> {
         if self.classes[target].is_interface || self.classes[target].list_elem.is_some() {
@@ -430,6 +603,8 @@ impl<'a> Gen<'a> {
             is_abstract: false,
             list_elem: None,
             shared_of: Some(target),
+            chan_elem: None,
+            is_task: false,
             subst: Vec::new(),
         });
         Some(self.classes.len() - 1)
@@ -456,6 +631,8 @@ impl<'a> Gen<'a> {
             is_abstract: false,
             list_elem: Some(elem),
             shared_of: None,
+                chan_elem: None,
+                is_task: false,
             subst: Vec::new(),
         });
         Some(self.classes.len() - 1)
@@ -481,6 +658,10 @@ impl<'a> Gen<'a> {
                     let a = self.type_ct(&args[0])?;
                     let b = self.type_ct(&args[1])?;
                     return self.result_of(a, b).map(CT::Enum);
+                }
+                if args.len() == 1 && last == "Channel" {
+                    let e = self.type_ct(&args[0])?;
+                    return self.chan_of(e).map(CT::Obj);
                 }
                 if args.len() == 1 && last == "shared" {
                     let Some(CT::Obj(t)) = self.type_ct(&args[0]) else { return None };
@@ -547,6 +728,10 @@ impl<'a> Gen<'a> {
                     let a = self.info_ct(&args[0])?;
                     let b = self.info_ct(&args[1])?;
                     self.result_of(a, b).map(CT::Enum)
+                }
+                ("Channel", 1) => {
+                    let e = self.info_ct(&args[0])?;
+                    self.chan_of(e).map(CT::Obj)
                 }
                 ("shared", 1) => {
                     let Some(CT::Obj(t)) = self.info_ct(&args[0]) else { return None };
@@ -619,6 +804,9 @@ pub fn generate(files: &[&SourceFile], types: &TypeTable) -> Result<String, Vec<
         gmethods: Vec::new(),
         insts: Vec::new(),
         minsts: Vec::new(),
+        task_fns: String::new(),
+        helper_fns: String::new(),
+        caps: Vec::new(),
     };
     // pass 1: class names (so types can refer to each other in any order)
     for (i, f) in files.iter().enumerate() {
@@ -722,6 +910,10 @@ pub fn generate(files: &[&SourceFile], types: &TypeTable) -> Result<String, Vec<
         g.out.push_str(&format!("static {};\n", sig));
     }
     g.out.push('\n');
+    let hf = std::mem::take(&mut g.helper_fns);
+    g.out.push_str(&hf);
+    let tf = std::mem::take(&mut g.task_fns);
+    g.out.push_str(&tf);
     g.out.push_str(&defs);
     let disp = g.emit_dispatchers();
     g.out.push_str(&disp);
@@ -744,7 +936,7 @@ impl<'a> Gen<'a> {
     fn unsupported(&mut self, span: Span, what: &str) {
         self.errors.push(CError {
             file: self.file,
-            diag: Diagnostic::new(format!("{} is not supported by the C backend yet (v0.0.12)", what), span)
+            diag: Diagnostic::new(format!("{} is not supported by the C backend yet (v0.1.0)", what), span)
                 .with_hint("`ioc check` still validates it; code generation for it arrives in the next versions"),
         });
     }
@@ -810,6 +1002,8 @@ impl<'a> Gen<'a> {
                 is_abstract: t.modifiers.contains(Modifier::Abstract),
                 list_elem: None,
                 shared_of: None,
+                chan_elem: None,
+                is_task: false,
                 subst: Vec::new(),
             });
         }
@@ -1046,6 +1240,12 @@ impl<'a> Gen<'a> {
                 Some(b) => s.push_str(&format!("    ioc_c{} b_;\n", b)),
                 None => s.push_str("    int ioc_cls;\n"),
             }
+            if c.is_task {
+                s.push_str("    pthread_t th;\n    int joined;\n    void *ctx;\n");
+            }
+            if let Some(e) = c.chan_elem {
+                s.push_str(&format!("    pthread_mutex_t mu;\n    pthread_cond_t cv;\n    {}* buf;\n    int32_t head;\n    int32_t n;\n    int32_t cap;\n    int closed;\n", e.c()));
+            }
             if let Some(t) = c.shared_of {
                 s.push_str(&format!("    ioc_c{}* p;\n    int32_t* rc;\n", t));
             }
@@ -1269,6 +1469,9 @@ impl<'a> Gen<'a> {
     }
 
     fn declare(&mut self, name: &str, ct: CT) {
+        if self.caps.iter().any(|n| n == name) && self.scopes.len() > 1 {
+            self.err(Span::new(1, 1), format!("`{}` is also used from outside this `spawn` block; use another name inside it", name));
+        }
         let sc = self.scopes.last_mut().unwrap();
         sc.vars.insert(name.to_string(), ct);
         if matches!(ct, CT::Obj(_)) {
@@ -1343,6 +1546,15 @@ impl<'a> Gen<'a> {
             for (n, j) in owned {
                 self.line(&format!("ioc_drop_{}(v_this->f_{});", j, n));
             }
+            if self.classes[ci].is_task {
+                self.line("if (!v_this->joined) pthread_join(v_this->th, NULL);");
+                self.line("free(v_this->ctx);");
+            }
+            if self.classes[ci].chan_elem.is_some() {
+                self.line("pthread_mutex_destroy(&v_this->mu);");
+                self.line("pthread_cond_destroy(&v_this->cv);");
+                self.line("free(v_this->buf);");
+            }
             if let Some(t) = self.classes[ci].shared_of {
                 self.line("if (__atomic_sub_fetch(v_this->rc, 1, __ATOMIC_ACQ_REL) == 0) {");
                 self.line(&format!("    ioc_drop_{}(v_this->p);", t));
@@ -1391,6 +1603,10 @@ impl<'a> Gen<'a> {
             self.ind += 1;
             self.emit_base_init(ci, None);
             self.emit_field_inits(ci);
+            if self.classes[ci].chan_elem.is_some() {
+                self.line("pthread_mutex_init(&v_this->mu, NULL);");
+                self.line("pthread_cond_init(&v_this->cv, NULL);");
+            }
             self.ind -= 1;
             self.line("}");
             self.out.push('\n');
@@ -1603,6 +1819,14 @@ impl<'a> Gen<'a> {
                     self.match_gen(scrutinee, arms, false, e.span);
                     return;
                 }
+                if matches!(e.kind, ExprKind::Spawn(_)) {
+                    if let Some((c, t)) = self.expr(e) {
+                        let n = self.fresh("ioc_tsk");
+                        self.line(&format!("{} v_{} = {};", t.c(), n, c));
+                        self.declare(&n, t);
+                    }
+                    return;
+                }
                 if let Some((c, t)) = self.expr(e) {
                     self.discard(c, t);
                 }
@@ -1669,6 +1893,29 @@ impl<'a> Gen<'a> {
                 let Some((c, t)) = self.expr(iter) else { return };
                 let (len, item, vt): (String, String, CT) = match t {
                     CT::StrArr => (format!("ioc_it_{}.length", name), format!("ioc_it_{}.items[ioc_i_{}]", name, name), CT::Str),
+                    CT::Obj(ci) | CT::Ref(ci) if self.classes[ci].chan_elem.is_some() => {
+                        let el = self.classes[ci].chan_elem.unwrap();
+                        self.line("{");
+                        self.ind += 1;
+                        self.push_scope();
+                        self.line(&format!("{} ioc_it_{} = {};", t.c(), name, c));
+                        self.line("for (;;) {");
+                        self.ind += 1;
+                        self.push_scope();
+                        self.declare(name, el);
+                        self.line(&format!("{} v_{};", el.c(), name));
+                        self.line(&format!("if (!ioc_chan_recv_{}(ioc_it_{}, &v_{})) break;", ci, name, name));
+                        self.loop_bases.push(self.scopes.len() - 1);
+                        self.sub(body);
+                        self.loop_bases.pop();
+                        self.pop_scope();
+                        self.ind -= 1;
+                        self.line("}");
+                        self.pop_scope();
+                        self.ind -= 1;
+                        self.line("}");
+                        return;
+                    }
                     CT::Obj(ci) | CT::Ref(ci) if self.classes[ci].list_elem.is_some() => {
                         let el = self.classes[ci].list_elem.unwrap();
                         let vt = if let CT::Obj(j) = el { CT::Ref(j) } else { el };
@@ -1765,6 +2012,13 @@ impl<'a> Gen<'a> {
 
     fn arg_for(&mut self, a: &Arg, param: CT) -> Option<String> {
         if matches!(param, CT::Obj(_)) {
+            if let CT::Ref(_) = a.ct {
+                if !matches!(a.kind, ArgKind::Place) {
+                    // only a task's borrowed variables get here; the checker rejects every other case
+                    self.unsupported(a.span, "moving a variable that a `spawn` block borrows");
+                    return None;
+                }
+            }
             return match a.kind {
                 ArgKind::Local => Some(self.coerce(format!("IOC_TAKE({})", a.code), a.ct, param)),
                 ArgKind::Place => {
@@ -1979,6 +2233,7 @@ impl<'a> Gen<'a> {
                 None
             }
             ExprKind::Match { scrutinee, arms } => self.match_gen(scrutinee, arms, true, e.span),
+            ExprKind::Spawn(b) => self.spawn_expr(b, e.span),
             ExprKind::Spawn(_) => {
                 self.unsupported(e.span, "`spawn`");
                 None
@@ -2297,6 +2552,42 @@ impl<'a> Gen<'a> {
     }
 
     fn user_call(&mut self, ci: usize, name: &str, av: Vec<Arg>, recv: Option<String>, span: Span) -> Option<(String, CT)> {
+        if self.classes[ci].is_task {
+            let Some(r) = recv else {
+                self.err(span, "`join` needs a task");
+                return None;
+            };
+            if name == "join" && av.is_empty() {
+                return Some((format!("({{ ioc_c{ci} *ioc_o = {r}; if (!ioc_o->joined) {{ pthread_join(ioc_o->th, NULL); ioc_o->joined = 1; }} (void)0; }})", ci = ci, r = r), CT::Void));
+            }
+            self.err(span, format!("a task has no method `{}`", name));
+            return None;
+        }
+        if let Some(el) = self.classes[ci].chan_elem {
+            let Some(r) = recv else {
+                self.err(span, "a channel method needs a channel");
+                return None;
+            };
+            return match (name, av.len()) {
+                ("send", 1) => {
+                    let x = self.arg_for(&av[0], el)?;
+                    Some((format!("ioc_chan_send_{}({}, {})", ci, r, x), CT::Void))
+                }
+                ("close", 0) => Some((format!("ioc_chan_close_{}({})", ci, r), CT::Void)),
+                ("recv", 0) => {
+                    let ei = self.option_of(el)?;
+                    let oc = CT::Enum(ei).c();
+                    Some((
+                        format!("({{ ioc_c{ci} *ioc_ch = {r}; {e} ioc_v; ioc_chan_recv_{ci}(ioc_ch, &ioc_v) ? ({oc}){{ .tag = 0, .u.v0 = {{ .f_value = ioc_v }} }} : ({oc}){{ .tag = 1 }}; }})", ci = ci, r = r, e = el.c(), oc = oc),
+                        CT::Enum(ei),
+                    ))
+                }
+                _ => {
+                    self.err(span, format!("the backend found no `Channel` method `{}` taking these arguments", name));
+                    None
+                }
+            };
+        }
         if let Some(t) = self.classes[ci].shared_of {
             let Some(r) = recv else {
                 self.err(span, "a method of `shared<T>` needs an object");

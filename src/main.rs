@@ -88,7 +88,7 @@ COMMANDS:
 
 `ioc help <command>` explains one command.
 
-Coming next: tasks (`spawn`) and channels (v0.1.0)."
+Coming next: Desktop (v0.2.0)."
     );
 }
 
@@ -279,6 +279,7 @@ fn build(args: &[String]) -> Result<PathBuf, i32> {
         .arg(&exe)
         .arg(&c_path)
         .arg("-lm")
+        .arg("-pthread")
         .output();
     match out {
         Ok(o) if o.status.success() => {

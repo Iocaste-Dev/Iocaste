@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.1.0-alpha (Step 13): tasks and channels. Every example builds and runs
+
+- **`spawn { ... }`** starts a task on a real operating-system thread. It returns a task handle; `t.join()` waits for it. A task that is not joined by hand is **joined automatically when its scope ends**, before the variables it borrows are freed, so a task can never outlive what it uses.
+- A spawn block **borrows** the variables it mentions (objects by pointer, numbers and text by address): changes it makes are visible outside. Moving a borrowed object out inside the block is refused, and so is declaring a local in the block with the name of a variable it borrows.
+- **`Channel<T>`**: a thread-safe queue. `send(x)`, `recv()` (returns `Option`; `None` once the channel is closed and empty), `close()`, and `for (let x in ch)` which receives until it is closed. For now `T` is a number, `bool`, `char`, `string` or enum (objects through a channel come with `Option` of objects).
+- `ioc` links with `-pthread` automatically. Verified with AddressSanitizer and **ThreadSanitizer** (no data races in `examples/tasks.ioc`: four tasks sending 4000 numbers into one channel).
+- **`examples/hello.ioc` now builds and runs** (ownership, `match`, `shared<T>`, tasks and channels together), as does every other example.
+
+What is *not* enforced yet: nothing stops two tasks from touching the same plain object at the same time (a data race). Use channels or `shared<T>` for that for now; compile-time checking of this is planned.
+
+Also not yet: `Task<T>` results (`spawn` returns no value), `Channel` of objects, `Dictionary<K,V>`, generic enums and interfaces.
+
 ## v0.0.12-alpha (Step 12): shared<T>
 
 - **`shared<T>`**: opt-in shared ownership. `new shared<Player>("Ben")` builds the object and a handle to it; `h.clone()` makes another handle (cheap, bumps a count). Members are reached straight through the handle (`h.name`, `h.hello()`), read-only as the checker requires.
