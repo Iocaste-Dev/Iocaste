@@ -88,7 +88,7 @@ COMMANDS:
 
 `ioc help <command>` explains one command.
 
-Coming next: Desktop (v0.2.0)."
+Coming next: Desktop windows and events (v0.2.x)."
     );
 }
 

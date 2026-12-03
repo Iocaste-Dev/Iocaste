@@ -71,7 +71,7 @@ fn run_with(src: &str, asan: bool) -> (i32, String, String) {
 
 fn program(body: &str, extra: &str) -> String {
     format!(
-        "namespace T;\nimport Ioc.Console;\nimport Ioc.Math;\npublic class P {{\n{}\n public static main(args: string[]): int {{ {} return 0; }}\n}}",
+        "namespace T;\nimport Ioc.Console;\nimport Ioc.Math;\nimport Ioc.Desktop;\nimport Ioc.Collections;\npublic class P {{\n{}\n public static main(args: string[]): int {{ {} return 0; }}\n}}",
         extra, body
     )
 }
@@ -671,4 +671,71 @@ fn recv_returns_none_after_close() {
     let (code, out, err) = run_asan(&top("", body));
     assert_eq!(code, 0, "{}", err);
     assert_eq!(out, "4\nnone\n");
+}
+
+// ---------------------------------------------------------------- v0.2.0: Desktop renderer
+
+fn desk(body: &str) -> String {
+    top("", body).replace("import Ioc.Console;", "import Ioc.Console;\nimport Ioc.Desktop;")
+}
+
+#[test]
+fn canvas_draws_exact_pixels() {
+    if !have_cc() { return; }
+    let body = "let c = new Canvas(20, 10); c.clear(0x102030); c.fillRect(2, 2, 4, 3, 0xFF0000); c.setPixel(19, 9, 0x00FF00); \
+        Console.println($\"{c.getPixel(0, 0)} {c.getPixel(2, 2)} {c.getPixel(5, 4)} {c.getPixel(6, 4)} {c.getPixel(19, 9)} {c.getPixel(-1, 0)} {c.width}x{c.height}\");";
+    let (code, out, err) = run_asan(&desk(body));
+    assert_eq!(code, 0, "{}", err);
+    // 0x102030 = 1056816, 0xFF0000 = 16711680, 0x00FF00 = 65280
+    assert_eq!(out, "1056816 16711680 16711680 1056816 65280 0 20x10\n");
+}
+
+#[test]
+fn drawing_outside_the_canvas_is_clipped_not_a_crash() {
+    if !have_cc() { return; }
+    let body = "let c = new Canvas(16, 16); c.fillRect(-50, -50, 500, 500, 0xAAAAAA); c.drawLine(-100, -100, 200, 200, 0x111111); c.fillCircle(8, 8, 400, 0x222222); c.drawCircle(-5, -5, 30, 0x333333); c.drawText(-30, 4, \"clipped text\", 0xFFFFFF, 3); c.drawText(10, 10, \"edge\", 0xFFFFFF, 2); c.drawRect(3, 3, -4, 5, 0x1); Console.println(\"ok\");";
+    let (code, out, err) = run_asan(&desk(body));
+    assert_eq!(code, 0, "{}", err);
+    assert_eq!(out, "ok\n");
+}
+
+#[test]
+fn text_is_drawn_and_measured() {
+    if !have_cc() { return; }
+    let body = "let c = new Canvas(80, 20); c.drawText(0, 0, \"MM\", 0xFFFFFF, 1); var lit = 0; for (var y = 0; y < 20; y++) { for (var x = 0; x < 80; x++) { if (c.getPixel(x, y) != 0) { lit += 1; } } } Console.println($\"{c.textWidth(\\\"abc\\\", 2)} {lit > 20} {c.getPixel(70, 10)}\");";
+    let (code, out, err) = run_asan(&desk(&body.replace("\\\"abc\\\"", "\"abc\"")));
+    assert_eq!(code, 0, "{}", err);
+    assert_eq!(out, "48 true 0\n");
+}
+
+#[test]
+fn saved_png_has_a_valid_header_and_size() {
+    if !have_cc() { return; }
+    let path = std::env::temp_dir().join(format!("iocaste-canvas-{}.png", std::process::id()));
+    let body = format!("let c = new Canvas(37, 11); c.clear(Canvas.rgb(1, 2, 3)); Console.println($\"{{c.saveImage(\\\"{}\\\")}}\");", path.display()).replace("\\\"", "\"");
+    let (code, out, err) = run_asan(&desk(&body));
+    assert_eq!(code, 0, "{}", err);
+    assert_eq!(out, "true\n");
+    let b = std::fs::read(&path).unwrap();
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(&b[..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
+    assert_eq!(&b[12..16], b"IHDR");
+    assert_eq!(u32::from_be_bytes([b[16], b[17], b[18], b[19]]), 37);
+    assert_eq!(u32::from_be_bytes([b[20], b[21], b[22], b[23]]), 11);
+    assert_eq!(&b[b.len() - 8..b.len() - 4], b"IEND");
+}
+
+#[test]
+fn saving_to_a_bad_path_returns_false() {
+    if !have_cc() { return; }
+    let (code, out, _) = run(&desk("let c = new Canvas(4, 4); Console.println($\"{c.saveImage(\"/no/such/dir/x.png\")}\");"));
+    assert_eq!(code, 0);
+    assert_eq!(out, "false\n");
+}
+
+#[test]
+fn programs_without_a_canvas_do_not_carry_the_renderer() {
+    let c = compile(&program("Console.println(\"x\");", "")).unwrap();
+    assert!(!c.contains("ioc_cv_init"));
+    assert!(c.len() < 40_000);
 }

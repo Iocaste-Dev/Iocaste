@@ -1,4 +1,4 @@
-# Iocaste (`.ioc`): v0.1.0-alpha
+# Iocaste (`.ioc`): v0.2.0-alpha
 
 A high-level, OOP-first language that compiles to native code with Rust-style ownership instead of a
 garbage collector. C#-family syntax with TypeScript-style types (`name: Type`).
@@ -99,5 +99,7 @@ iocaste/
 | v0.0.10 | `List<T>` that owns its elements, `for ... in` over lists and arguments |
 | v0.0.11 | Generic classes and methods |
 | v0.0.12 | `shared<T>` (reference-counted shared ownership) |
-| **v0.1.0 (now)** | Tasks (`spawn`) and `Channel<T>` on real threads. Every example now builds and runs |
-| v0.2.0+ | Desktop, Web (WASM), Android, backends, Clusters (API, WebSocket, game), IDE support |
+| v0.1.0 | Tasks (`spawn`) and `Channel<T>` on real threads. Every example now builds and runs |
+| **v0.2.0 (now)** | Desktop, part 1: the software renderer (`Canvas`: shapes, text, PNG output) |
+| v0.2.x | Desktop, part 2: real windows, events, controls |
+| v0.3.0+ | Desktop, Web (WASM), Android, backends, Clusters (API, WebSocket, game), IDE support |

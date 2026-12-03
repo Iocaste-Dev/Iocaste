@@ -16,6 +16,8 @@ use crate::ty::TyInfo;
 use std::collections::HashMap;
 
 pub const RUNTIME: &str = include_str!("runtime.h");
+/// Added only to programs that use `Canvas` (the Desktop renderer and its font).
+pub const DESKTOP: &str = concat!(include_str!("desktop_font.h"), include_str!("desktop.h"));
 
 pub struct CError {
     pub file: usize,
@@ -170,6 +172,8 @@ struct Class<'a> {
     chan_elem: Option<CT>,
     /// the handle returned by `spawn`
     is_task: bool,
+    /// the built-in `Canvas` of `Ioc.Desktop`
+    is_canvas: bool,
     /// for an instance of a generic class: what each type parameter stands for
     subst: Vec<(String, CT)>,
 }
@@ -248,11 +252,12 @@ struct Gen<'a> {
     task_fns: String,
     helper_fns: String,
     caps: Vec<String>,
+    uses_canvas: bool,
 }
 
 impl<'a> Gen<'a> {
     fn find_class(&self, name: &str) -> Option<usize> {
-        self.classes.iter().position(|c| c.name == name)
+        self.classes.iter().position(|c| c.name == name && !c.is_canvas)
     }
 
     /// Can a value of this type sit inside an enum? (plain values only: no objects yet)
@@ -346,6 +351,7 @@ impl<'a> Gen<'a> {
             shared_of: None,
                 chan_elem: None,
                 is_task: false,
+                is_canvas: false,
             subst: subst.clone(),
         });
         self.insts.push((name.to_string(), args, ci));
@@ -495,6 +501,59 @@ impl<'a> Gen<'a> {
         ))
     }
 
+    fn canvas_class(&mut self) -> usize {
+        if let Some(i) = self.classes.iter().position(|c| c.is_canvas) {
+            return i;
+        }
+        self.uses_canvas = true;
+        self.classes.push(Class {
+            name: "Canvas".into(),
+            file: self.file,
+            span: Span::new(1, 1),
+            fields: Vec::new(),
+            ctors: Vec::new(),
+            dtor: None,
+            base: None,
+            ifaces: Vec::new(),
+            is_interface: false,
+            is_abstract: false,
+            list_elem: None,
+            shared_of: None,
+            chan_elem: None,
+            is_task: false,
+            is_canvas: true,
+            subst: Vec::new(),
+        });
+        self.classes.len() - 1
+    }
+
+    fn canvas_method(&mut self, ci: usize, name: &str, av: Vec<Arg>, recv: String, span: Span) -> Option<(String, CT)> {
+        use CT::*;
+        const TABLE: &[(&str, &str, &[CT], CT)] = &[
+            ("clear", "ioc_cv_clear", &[U32], Void),
+            ("setPixel", "ioc_cv_set_pixel", &[I32, I32, U32], Void),
+            ("getPixel", "ioc_cv_get_pixel", &[I32, I32], U32),
+            ("fillRect", "ioc_cv_fill_rect", &[I32, I32, I32, I32, U32], Void),
+            ("drawRect", "ioc_cv_draw_rect", &[I32, I32, I32, I32, U32], Void),
+            ("drawLine", "ioc_cv_draw_line", &[I32, I32, I32, I32, U32], Void),
+            ("fillCircle", "ioc_cv_fill_circle", &[I32, I32, I32, U32], Void),
+            ("drawCircle", "ioc_cv_draw_circle", &[I32, I32, I32, U32], Void),
+            ("drawText", "ioc_cv_draw_text", &[I32, I32, Str, U32, I32], Void),
+            ("textWidth", "ioc_cv_text_width", &[Str, I32], I32),
+            ("saveImage", "ioc_cv_save", &[Str], Bool),
+        ];
+        let Some((_, cfn, params, ret)) = TABLE.iter().find(|t| t.0 == name && t.2.len() == av.len()) else {
+            self.err(span, format!("`Canvas` has no method `{}` taking {} argument(s)", name, av.len()));
+            return None;
+        };
+        let mut list = vec![format!("(ioc_cv *)({})", recv)];
+        for (a, p) in av.iter().zip(params.iter()) {
+            list.push(self.arg_for(a, *p)?);
+        }
+        let _ = ci;
+        Some((format!("{}({})", cfn, list.join(", ")), *ret))
+    }
+
     fn task_class(&mut self) -> usize {
         if let Some(i) = self.classes.iter().position(|c| c.is_task) {
             return i;
@@ -514,6 +573,7 @@ impl<'a> Gen<'a> {
             shared_of: None,
             chan_elem: None,
             is_task: true,
+            is_canvas: false,
             subst: Vec::new(),
         });
         self.classes.len() - 1
@@ -543,6 +603,7 @@ impl<'a> Gen<'a> {
             shared_of: None,
             chan_elem: Some(elem),
             is_task: false,
+                is_canvas: false,
             subst: Vec::new(),
         });
         let e = elem.c();
@@ -605,6 +666,7 @@ static void ioc_chan_close_{ci}(ioc_c{ci} *c) {{
             shared_of: Some(target),
             chan_elem: None,
             is_task: false,
+                is_canvas: false,
             subst: Vec::new(),
         });
         Some(self.classes.len() - 1)
@@ -633,6 +695,7 @@ static void ioc_chan_close_{ci}(ioc_c{ci} *c) {{
             shared_of: None,
                 chan_elem: None,
                 is_task: false,
+                is_canvas: false,
             subst: Vec::new(),
         });
         Some(self.classes.len() - 1)
@@ -677,6 +740,9 @@ static void ioc_chan_close_{ci}(ioc_c{ci} *c) {{
                         cts.push(self.type_ct(a)?);
                     }
                     return self.instantiate(last, cts).map(CT::Obj);
+                }
+                if last == "Canvas" && self.find_class("Canvas").is_none() {
+                    return Some(CT::Obj(self.canvas_class()));
                 }
                 if let Some(e) = self.find_enum(last) {
                     return Some(CT::Enum(e));
@@ -749,6 +815,7 @@ static void ioc_chan_close_{ci}(ioc_c{ci} *c) {{
                     }
                     self.instantiate(name, cts).map(CT::Obj)
                 }
+                ("Canvas", 0) if self.find_class("Canvas").is_none() => Some(CT::Obj(self.canvas_class())),
                 (name, 0) => self.find_enum(name).map(CT::Enum).or_else(|| self.find_class(name).map(CT::Obj)),
                 _ => None,
             },
@@ -807,6 +874,7 @@ pub fn generate(files: &[&SourceFile], types: &TypeTable) -> Result<String, Vec<
         task_fns: String::new(),
         helper_fns: String::new(),
         caps: Vec::new(),
+        uses_canvas: false,
     };
     // pass 1: class names (so types can refer to each other in any order)
     for (i, f) in files.iter().enumerate() {
@@ -871,6 +939,9 @@ pub fn generate(files: &[&SourceFile], types: &TypeTable) -> Result<String, Vec<
     }
     let defs = std::mem::take(&mut g.out);
     g.out.push_str(RUNTIME);
+    if g.uses_canvas {
+        g.out.push_str(DESKTOP);
+    }
     g.out.push_str("\n/* ---- program */\n");
     for i in 0..g.classes.len() {
         g.out.push_str(&format!("typedef struct ioc_c{0} ioc_c{0};\n", i));
@@ -936,7 +1007,7 @@ impl<'a> Gen<'a> {
     fn unsupported(&mut self, span: Span, what: &str) {
         self.errors.push(CError {
             file: self.file,
-            diag: Diagnostic::new(format!("{} is not supported by the C backend yet (v0.1.0)", what), span)
+            diag: Diagnostic::new(format!("{} is not supported by the C backend yet (v0.2.0)", what), span)
                 .with_hint("`ioc check` still validates it; code generation for it arrives in the next versions"),
         });
     }
@@ -1004,6 +1075,7 @@ impl<'a> Gen<'a> {
                 shared_of: None,
                 chan_elem: None,
                 is_task: false,
+                is_canvas: false,
                 subst: Vec::new(),
             });
         }
@@ -1239,6 +1311,9 @@ impl<'a> Gen<'a> {
             match c.base {
                 Some(b) => s.push_str(&format!("    ioc_c{} b_;\n", b)),
                 None => s.push_str("    int ioc_cls;\n"),
+            }
+            if c.is_canvas {
+                s.push_str("    int32_t w;\n    int32_t h;\n    uint32_t* px;\n");
             }
             if c.is_task {
                 s.push_str("    pthread_t th;\n    int joined;\n    void *ctx;\n");
@@ -1545,6 +1620,9 @@ impl<'a> Gen<'a> {
                 .collect();
             for (n, j) in owned {
                 self.line(&format!("ioc_drop_{}(v_this->f_{});", j, n));
+            }
+            if self.classes[ci].is_canvas {
+                self.line("free(v_this->px);");
             }
             if self.classes[ci].is_task {
                 self.line("if (!v_this->joined) pthread_join(v_this->th, NULL);");
@@ -2052,6 +2130,9 @@ impl<'a> Gen<'a> {
 
     /// Field (or property) `name` of class `ci`, read through `obj`.
     fn field_of(&mut self, obj: String, ci: usize, name: &str, span: Span) -> Option<(String, CT)> {
+        if self.classes[ci].is_canvas && (name == "width" || name == "height") {
+            return Some((format!("(({})->{})", obj, if name == "width" { "w" } else { "h" }), CT::I32));
+        }
         if let Some(t) = self.classes[ci].shared_of {
             return self.field_of(format!("(({})->p)", obj), t, name, span);
         }
@@ -2416,6 +2497,16 @@ impl<'a> Gen<'a> {
                         return match q.as_str() {
                             "Console" => self.console(name, av, span),
                             "Math" => self.math(name, av, span),
+                            "Canvas" if self.find_class("Canvas").is_none() => {
+                                self.canvas_class();
+                                if name == "rgb" && av.len() == 3 {
+                                    let a: Vec<String> = av.iter().map(|x| x.code.clone()).collect();
+                                    Some((format!("ioc_cv_rgb({}, {}, {})", a[0], a[1], a[2]), CT::U32))
+                                } else {
+                                    self.err(span, format!("`Canvas.{}` does not exist (static members: `rgb(r, g, b)`)", name));
+                                    None
+                                }
+                            }
                             _ => match self.find_class(q) {
                                 Some(ci) => self.user_call(ci, name, av, None, span),
                                 None => {
@@ -2552,6 +2643,13 @@ impl<'a> Gen<'a> {
     }
 
     fn user_call(&mut self, ci: usize, name: &str, av: Vec<Arg>, recv: Option<String>, span: Span) -> Option<(String, CT)> {
+        if self.classes[ci].is_canvas {
+            let Some(r) = recv else {
+                self.err(span, "a canvas method needs a canvas");
+                return None;
+            };
+            return self.canvas_method(ci, name, av, r, span);
+        }
         if self.classes[ci].is_task {
             let Some(r) = recv else {
                 self.err(span, "`join` needs a task");
@@ -2687,6 +2785,16 @@ impl<'a> Gen<'a> {
     }
 
     fn construct(&mut self, ci: usize, av: Vec<Arg>, span: Span) -> Option<(String, CT)> {
+        if self.classes[ci].is_canvas {
+            if av.len() != 2 || !av[0].ct.is_int() || !av[1].ct.is_int() {
+                self.err(span, "`new Canvas(width, height)` takes two integers");
+                return None;
+            }
+            return Some((
+                format!("({{ ioc_c{ci} *ioc_o = (ioc_c{ci} *)ioc_zalloc(sizeof(ioc_c{ci})); IOC_CLS(ioc_o) = {ci}; ioc_cv_init((ioc_cv *)ioc_o, (int32_t)({w}), (int32_t)({h})); ioc_o; }})", ci = ci, w = av[0].code, h = av[1].code),
+                CT::Obj(ci),
+            ));
+        }
         if !self.concrete(ci) {
             self.err(span, "cannot create an object of an abstract class or an interface");
             return None;

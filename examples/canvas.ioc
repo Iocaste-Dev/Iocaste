@@ -1,0 +1,41 @@
+// Iocaste v0.2.0-alpha: the Desktop renderer (draws off-screen and saves a PNG).
+//   ioc run examples/canvas.ioc      -> writes canvas.png
+namespace Paint;
+
+import Ioc.Console;
+import Ioc.Desktop;
+
+public class Program {
+    public static main(args: string[]): int {
+        let c = new Canvas(480, 300);
+        c.clear(Canvas.rgb(24, 26, 38));
+
+        // title bar
+        c.fillRect(0, 0, 480, 36, Canvas.rgb(60, 70, 120));
+        c.drawText(12, 8, "Iocaste Desktop", 0xFFFFFF, 1);
+
+        // a card with a border
+        c.fillRect(24, 60, 200, 120, Canvas.rgb(40, 44, 64));
+        c.drawRect(24, 60, 200, 120, Canvas.rgb(120, 130, 200));
+        c.drawText(36, 72, "Hello, world!", 0xFFD166, 1);
+        c.drawText(36, 100, "Big text", 0x06D6A0, 2);
+
+        // shapes
+        c.fillCircle(340, 120, 50, Canvas.rgb(239, 71, 111));
+        c.drawCircle(340, 120, 60, 0xFFFFFF);
+        c.drawLine(260, 220, 460, 190, Canvas.rgb(17, 138, 178));
+
+        // a small bar chart
+        for (var i = 0; i < 8; i++) {
+            let h = 20 + i * 12;
+            c.fillRect(30 + i * 28, 280 - h, 20, h, Canvas.rgb(80 + i * 20, 160, 255 - i * 20));
+        }
+
+        if (c.saveImage("canvas.png")) {
+            Console.println($"saved canvas.png ({c.width}x{c.height})");
+        } else {
+            Console.println("could not save the image");
+        }
+        return 0;
+    }
+}

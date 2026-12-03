@@ -126,6 +126,28 @@ namespace Ioc {
     }
 }
 
+namespace Ioc.Desktop {
+
+    // An off-screen drawing surface (software renderer). Colors are 0xRRGGBB; see Canvas.rgb.
+    public class Canvas {
+        public constructor(width: int, height: int) { }
+        public width: int { get; }
+        public height: int { get; }
+        public static rgb(r: int, g: int, b: int): uint;
+        public clear(color: uint): void;
+        public setPixel(x: int, y: int, color: uint): void;
+        public getPixel(x: int, y: int): uint;
+        public fillRect(x: int, y: int, width: int, height: int, color: uint): void;
+        public drawRect(x: int, y: int, width: int, height: int, color: uint): void;
+        public drawLine(x1: int, y1: int, x2: int, y2: int, color: uint): void;
+        public fillCircle(cx: int, cy: int, radius: int, color: uint): void;
+        public drawCircle(cx: int, cy: int, radius: int, color: uint): void;
+        public drawText(x: int, y: int, text: string, color: uint, scale: int): void;
+        public textWidth(text: string, scale: int): int;
+        public saveImage(path: string): bool;
+    }
+}
+
 namespace Ioc.Collections {
 
     public class List<T> : IEnumerable<T> {

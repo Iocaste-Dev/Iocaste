@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.2.0-alpha (Step 14): Desktop, part 1: the renderer
+
+Decision (yours): Iocaste draws its own UI (a GPU-ready renderer under our own controls, same look on every OS), instead of wrapping each OS's native controls or a web view. This step is the foundation: the drawing engine.
+
+- **`Canvas`** (`import Ioc.Desktop;`): an off-screen surface. `new Canvas(width, height)`, `width`, `height`, `clear`, `setPixel`, `getPixel`, `fillRect`, `drawRect`, `drawLine`, `fillCircle`, `drawCircle`, `drawText(x, y, text, color, scale)`, `textWidth`, `saveImage("file.png")`, and `Canvas.rgb(r, g, b)`. Colors are `0xRRGGBB`.
+- **Text**: antialiased 8x16 monospace glyphs (from DejaVu Sans Mono, a font whose licence allows embedding), integer scaling. ASCII only for now; other characters show as `?`.
+- **PNG output** with no libraries (a small built-in encoder; files are uncompressed, so large but always valid).
+- Everything is clipped to the canvas: drawing outside it is safe. Checked under AddressSanitizer.
+- The renderer is added to the generated program **only when it uses `Canvas`**, so other programs stay small.
+- New example: `examples/canvas.ioc` writes a PNG.
+
+Next (v0.2.x): real windows on Windows, macOS and Linux that show a `Canvas`, then mouse/keyboard events and controls (button, label, text box, layout). The window layer needs each OS to test; this sandbox has no display, so it comes with a test plan you can run.
+
 ## v0.1.0-alpha (Step 13): tasks and channels. Every example builds and runs
 
 - **`spawn { ... }`** starts a task on a real operating-system thread. It returns a task handle; `t.join()` waits for it. A task that is not joined by hand is **joined automatically when its scope ends**, before the variables it borrows are freed, so a task can never outlive what it uses.
