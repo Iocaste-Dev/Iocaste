@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.3.1-alpha (Step 16): the first piece of the compiler written in Iocaste
+
+- **`src/cmd/ioc/lexer.ioc`**: the full Iocaste lexer, written in Iocaste (~400 lines): identifiers, numbers (hex/binary/exponent/suffix rules), strings, interpolated strings with nested holes, chars, comments, all operators, and the same error messages and positions as the Rust lexer. Build it with `ioc build src/cmd/ioc/lexer.ioc`, run `build/lexer file.ioc`.
+- **Cross-check test** (`bootstrap/tests/selfhost.rs`): compiles that lexer with `ioc` and requires byte-identical output to `ioc tokens --canon` on every `.ioc` file in the repo (about 3300 tokens in the current tree).
+- New language/library pieces needed for it: `string.at(i)`, `Ioc.IO.File` (`readText`, `writeText`, `exists`).
+- `ioc tokens --canon <file>` prints the canonical token stream used for the comparison.
+- Found on the way: `if` is a statement, not an expression (the parser rejects `let x = if ...`).
+
 ## v0.3.0-alpha (Step 15): Go-style layout, and a standard library written in Iocaste
 
 The repository now follows the shape of Go's source tree (see `doc/LAYOUT.md`):

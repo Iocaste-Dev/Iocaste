@@ -60,6 +60,8 @@ namespace Ioc.Core {
         public endsWith(suffix: string): bool;
         public indexOf(value: string): int?;
         public substring(start: int, length: int): string;
+        // The byte at `index` as a char (0 past the end). Strings are UTF-8; this is for scanning text such as source code.
+        public at(index: int): char;
         public toUpper(): string;
         public toLower(): string;
         public trim(): string;
@@ -123,6 +125,16 @@ namespace Ioc {
         public static floor(value: double): double;
         public static ceil(value: double): double;
         public static round(value: double): double;
+    }
+}
+
+namespace Ioc.IO {
+
+    public static class File {
+        // The whole file as text, or None if it cannot be read.
+        public static readText(path: string): string?;
+        public static writeText(path: string, text: string): bool;
+        public static exists(path: string): bool;
     }
 }
 

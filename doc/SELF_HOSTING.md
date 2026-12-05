@@ -52,3 +52,8 @@ Compile speed: building a small program (generate C, run the C compiler) takes a
 Generating C means the toolchain depends on a C compiler (which `ioc` downloads for you if there is none). A native
 backend (direct machine code, no C) removes that dependency and speeds compilation further. It comes after self-hosting,
 because writing it in Iocaste is cheaper than writing it twice.
+
+## Status
+
+- Lexer: ported (`src/cmd/ioc/lexer.ioc`), verified identical to the Rust lexer on all repo sources by `bootstrap/tests/selfhost.rs`.
+- Next: parser + AST (needs `Dictionary<K,V>`, enums with object payloads, `StringBuilder`).

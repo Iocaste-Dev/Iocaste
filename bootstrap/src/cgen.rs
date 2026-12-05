@@ -2497,6 +2497,7 @@ impl<'a> Gen<'a> {
                         return match q.as_str() {
                             "Console" => self.console(name, av, span),
                             "Math" => self.math(name, av, span),
+                            "File" if self.find_class("File").is_none() => self.file(name, av, span),
                             "Canvas" if self.find_class("Canvas").is_none() => {
                                 self.canvas_class();
                                 if name == "rgb" && av.len() == 3 {
@@ -2824,6 +2825,26 @@ impl<'a> Gen<'a> {
         Some((format!("{}({})", c_name, list.join(", ")), CT::Obj(ci)))
     }
 
+    fn file(&mut self, name: &str, av: Vec<Arg>, span: Span) -> Option<(String, CT)> {
+        let a: Vec<String> = av.iter().map(|x| x.code.clone()).collect();
+        match (name, a.len()) {
+            ("readText", 1) => {
+                let ei = self.option_of(CT::Str)?;
+                let oc = CT::Enum(ei).c();
+                Some((
+                    format!("({{ ioc_string ioc_t = ioc_file_read({}); ioc_t ? ({oc}){{ .tag = 0, .u.v0 = {{ .f_value = ioc_t }} }} : ({oc}){{ .tag = 1 }}; }})", a[0], oc = oc),
+                    CT::Enum(ei),
+                ))
+            }
+            ("writeText", 2) => Some((format!("ioc_file_write({}, {})", a[0], a[1]), CT::Bool)),
+            ("exists", 1) => Some((format!("ioc_file_exists({})", a[0]), CT::Bool)),
+            _ => {
+                self.unsupported(span, &format!("`File.{}` with {} argument(s)", name, a.len()));
+                None
+            }
+        }
+    }
+
     fn console(&mut self, name: &str, av: Vec<Arg>, span: Span) -> Option<(String, CT)> {
         if name == "readLine" && av.is_empty() {
             let ei = self.option_of(CT::Str)?;
@@ -2886,6 +2907,7 @@ impl<'a> Gen<'a> {
             (CT::Str, "endsWith", 1) => Some((format!("ioc_ends({}, {})", tc, a[0]), CT::Bool)),
             (CT::Str, "toUpper", 0) => Some((format!("ioc_upper({})", tc), CT::Str)),
             (CT::Str, "toLower", 0) => Some((format!("ioc_lower({})", tc), CT::Str)),
+            (CT::Str, "at", 1) => Some((format!("ioc_at({}, {})", tc, a[0]), CT::Char)),
             (CT::Str, "trim", 0) => Some((format!("ioc_trim({})", tc), CT::Str)),
             (CT::Str, "substring", 2) => Some((format!("ioc_substring({}, {}, {})", tc, a[0], a[1]), CT::Str)),
             _ => {

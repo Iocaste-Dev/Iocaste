@@ -125,6 +125,41 @@ static ioc_string ioc_substring(ioc_string s, int32_t start, int32_t len) {
     return o;
 }
 
+static uint32_t ioc_at(ioc_string s, int32_t i) {
+    if (i < 0) return 0;
+    if (strnlen(s, (size_t)i + 1) <= (size_t)i) return 0;
+    return (unsigned char)s[i];
+}
+
+/* ---- files */
+static ioc_string ioc_file_read(ioc_string path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    size_t cap = 4096, n = 0;
+    char *b = (char *)ioc_alloc(cap);
+    size_t got;
+    while ((got = fread(b + n, 1, cap - n - 1, f)) > 0) {
+        n += got;
+        if (n + 1 >= cap) { cap *= 2; char *nb = (char *)ioc_alloc(cap); memcpy(nb, b, n); free(b); b = nb; }
+    }
+    fclose(f);
+    b[n] = 0;
+    return b;
+}
+static bool ioc_file_write(ioc_string path, ioc_string text) {
+    FILE *f = fopen(path, "wb");
+    if (!f) return false;
+    size_t n = strlen(text);
+    bool ok = fwrite(text, 1, n, f) == n;
+    return fclose(f) == 0 && ok;
+}
+static bool ioc_file_exists(ioc_string path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return false;
+    fclose(f);
+    return true;
+}
+
 /* ---- console */
 static void ioc_println(ioc_string s) { fputs(s, stdout); fputc('\n', stdout); }
 static void ioc_print(ioc_string s) { fputs(s, stdout); }

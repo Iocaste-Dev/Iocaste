@@ -1,0 +1,460 @@
+// The Iocaste lexer, written in Iocaste. Stage 1 of self-hosting (see doc/SELF_HOSTING.md).
+//
+// It must produce exactly what the Rust lexer in bootstrap/ produces. Check with:
+//   ioc run src/cmd/ioc/lexer.ioc file.ioc        (this program)
+//   ioc tokens --canon file.ioc                   (the Rust lexer, same output format)
+namespace IocC;
+
+import Ioc.Console;
+import Ioc.IO;
+import Ioc.Collections;
+
+public class Token {
+    public kind: string;
+    public text: string;
+    public line: int;
+    public col: int;
+
+    public constructor(kind: string, text: string, line: int, col: int) {
+        this.kind = kind;
+        this.text = text;
+        this.line = line;
+        this.col = col;
+    }
+}
+
+public class Lexer {
+    private src: string;
+    private pos: int;
+    private line: int;
+    private col: int;
+    public error: string;
+    public errLine: int;
+    public errCol: int;
+
+    public constructor(src: string) {
+        this.src = src;
+        this.pos = 0;
+        this.line = 1;
+        this.col = 1;
+        this.error = "";
+        this.errLine = 0;
+        this.errCol = 0;
+    }
+
+    private peek(): char => src.at(pos);
+    private peekAt(k: int): char => src.at(pos + k);
+
+    private fail(message: string, line: int, col: int): void {
+        if (error == "") {
+            error = message;
+            errLine = line;
+            errCol = col;
+        }
+    }
+
+    // Advance one character. Columns count characters, not bytes: UTF-8 continuation bytes do not count.
+    private bump(): char {
+        let c = src.at(pos);
+        pos += 1;
+        if (c == '\n') {
+            line += 1;
+            col = 1;
+        } else if (!(c >= '\u{80}' && c < '\u{C0}')) {
+            col += 1;
+        }
+        return c;
+    }
+
+    private eat(c: char): bool {
+        if (peek() == c) {
+            bump();
+            return true;
+        }
+        return false;
+    }
+
+    private static isDigit(c: char): bool => c >= '0' && c <= '9';
+    private static isHex(c: char): bool => (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+    private static isAlpha(c: char): bool => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c >= '\u{80}';
+    private static isAlnum(c: char): bool => isAlpha(c) || isDigit(c);
+    private static isSpace(c: char): bool => c == ' ' || c == '\t' || c == '\n' || c == '\r';
+
+    private skipTrivia(): void {
+        while (error == "") {
+            let c = peek();
+            if (isSpace(c)) {
+                bump();
+            } else if (c == '/' && peekAt(1) == '/') {
+                while (peek() != '\n' && peek() != '\0') { bump(); }
+            } else if (c == '/' && peekAt(1) == '*') {
+                let sl = line;
+                let sc = col;
+                bump();
+                bump();
+                var closed = false;
+                while (!closed && peek() != '\0') {
+                    if (peek() == '*' && peekAt(1) == '/') {
+                        bump();
+                        bump();
+                        closed = true;
+                    } else {
+                        bump();
+                    }
+                }
+                if (!closed) { fail("unterminated block comment", sl, sc); }
+            } else {
+                return;
+            }
+        }
+    }
+
+    // Skip one escape sequence after a backslash.
+    private escape(sl: int, sc: int): void {
+        let el = line;
+        let ec = col;
+        let c = bump();
+        if (c == '\0') {
+            fail("unterminated string literal", sl, sc);
+        } else if (c == 'u') {
+            if (!eat('{')) {
+                fail("expected `{` after `\\u`", el, ec);
+                return;
+            }
+            var n = 0;
+            while (isHex(peek())) { bump(); n += 1; }
+            if (!eat('}') || n == 0 || n > 6) { fail("malformed unicode escape", el, ec); }
+        } else if (!(c == 'n' || c == 't' || c == 'r' || c == '0' || c == '\\' || c == '"' || c == '\'')) {
+            fail($"unknown escape sequence `\\{c}`", el, ec);
+        }
+    }
+
+    private digits(): string {
+        var t = "";
+        while (isDigit(peek()) || peek() == '_') {
+            let c = bump();
+            if (c != '_') { t = t + c.toString(); }
+        }
+        return t;
+    }
+
+    private number(sl: int, sc: int): Token {
+        var text = "";
+        var isFloat = false;
+        if (peek() == '0' && (peekAt(1) == 'x' || peekAt(1) == 'X' || peekAt(1) == 'b' || peekAt(1) == 'B')) {
+            bump();
+            let radix = bump().toString().toLower();
+            text = "0" + radix;
+            var count = 0;
+            while (true) {
+                let c = peek();
+                var ok = c == '0' || c == '1';
+                if (radix == "x") { ok = isHex(c); }
+                if (ok) {
+                    text = text + bump().toString();
+                    count += 1;
+                } else if (c == '_') {
+                    bump();
+                } else {
+                    break;
+                }
+            }
+            if (count == 0) { fail("expected digits after the radix prefix", sl, sc); }
+        } else {
+            text = digits();
+            if (peek() == '.' && isDigit(peekAt(1))) {
+                isFloat = true;
+                bump();
+                text = text + "." + digits();
+            }
+            if (peek() == 'e' || peek() == 'E') {
+                var hasExp = false;
+                if (isDigit(peekAt(1))) {
+                    hasExp = true;
+                } else if ((peekAt(1) == '+' || peekAt(1) == '-') && isDigit(peekAt(2))) {
+                    hasExp = true;
+                }
+                if (hasExp) {
+                    isFloat = true;
+                    bump();
+                    text = text + "e";
+                    if (peek() == '+' || peek() == '-') { text = text + bump().toString(); }
+                    text = text + digits();
+                }
+            }
+        }
+        var suffix = "";
+        while (isAlnum(peek())) { suffix = suffix + bump().toString(); }
+        let lower = suffix.toLower();
+        let known = lower == "" || lower == "f" || lower == "d" || lower == "l" || lower == "u" || lower == "ul" || lower == "lu";
+        if (!known) {
+            fail($"invalid numeric suffix `{suffix}`", sl, sc);
+        }
+        let floatSuffix = lower == "f" || lower == "d";
+        if (isFloat && !(lower == "" || floatSuffix)) {
+            fail($"suffix `{suffix}` cannot be used on a floating-point number", sl, sc);
+        }
+        if (isFloat || floatSuffix) { return new Token("float", text + suffix, sl, sc); }
+        return new Token("int", text + suffix, sl, sc);
+    }
+
+    private stringBody(sl: int, sc: int): void {
+        while (error == "") {
+            let c = peek();
+            if (c == '\0' || c == '\n') {
+                fail("unterminated string literal", sl, sc);
+            } else if (c == '"') {
+                bump();
+                return;
+            } else if (c == '\\') {
+                bump();
+                escape(sl, sc);
+            } else {
+                bump();
+            }
+        }
+    }
+
+    private interpBody(sl: int, sc: int): void {
+        while (error == "") {
+            let c = peek();
+            if (c == '\0' || c == '\n') {
+                fail("unterminated interpolated string", sl, sc);
+            } else if (c == '"') {
+                bump();
+                return;
+            } else if (c == '\\') {
+                bump();
+                escape(sl, sc);
+            } else if (c == '{') {
+                if (peekAt(1) == '{') {
+                    bump();
+                    bump();
+                } else {
+                    bump();
+                    interpHole();
+                }
+            } else if (c == '}') {
+                if (peekAt(1) == '}') {
+                    bump();
+                    bump();
+                } else {
+                    fail("unmatched `}` in interpolated string", line, col);
+                }
+            } else {
+                bump();
+            }
+        }
+    }
+
+    // The inside of one `{...}` hole; nested braces and string literals are skipped over.
+    private interpHole(): void {
+        let hl = line;
+        let hc = col;
+        var depth = 1;
+        var blank = true;
+        while (error == "") {
+            let c = peek();
+            if (c == '\0' || c == '\n') {
+                fail("unterminated `{` in interpolated string", hl, hc);
+            } else if (c == '{') {
+                bump();
+                depth += 1;
+                blank = false;
+            } else if (c == '}') {
+                bump();
+                depth -= 1;
+                if (depth == 0) {
+                    if (blank) { fail("empty `{}` in interpolated string", hl, hc); }
+                    return;
+                }
+                blank = false;
+            } else if (c == '"') {
+                bump();
+                blank = false;
+                var inner = true;
+                while (inner && error == "") {
+                    let d = peek();
+                    if (d == '\0' || d == '\n') {
+                        fail("unterminated interpolated string", hl, hc);
+                    } else if (d == '\\') {
+                        bump();
+                        bump();
+                    } else if (d == '"') {
+                        bump();
+                        inner = false;
+                    } else {
+                        bump();
+                    }
+                }
+            } else {
+                if (!isSpace(c)) { blank = false; }
+                bump();
+            }
+        }
+    }
+
+    private charLiteral(sl: int, sc: int): Token {
+        bump();
+        let c = peek();
+        if (c == '\0' || c == '\n') {
+            fail("unterminated character literal", sl, sc);
+        } else if (c == '\'') {
+            fail("empty character literal", sl, sc);
+        } else if (c == '\\') {
+            bump();
+            escape(sl, sc);
+        } else {
+            bump();
+        }
+        if (error == "" && !eat('\'')) {
+            fail("unterminated character literal", sl, sc);
+        }
+        return new Token("char", "", sl, sc);
+    }
+
+    private sym(text: string, sl: int, sc: int): Token => new Token("sym", text, sl, sc);
+
+    private operator(sl: int, sc: int): Token {
+        let c = bump();
+        if (c == '(') { return sym("(", sl, sc); }
+        if (c == ')') { return sym(")", sl, sc); }
+        if (c == '{') { return sym("{", sl, sc); }
+        if (c == '}') { return sym("}", sl, sc); }
+        if (c == '[') { return sym("[", sl, sc); }
+        if (c == ']') { return sym("]", sl, sc); }
+        if (c == ',') { return sym(",", sl, sc); }
+        if (c == ';') { return sym(";", sl, sc); }
+        if (c == ':') { return sym(":", sl, sc); }
+        if (c == '.') { return sym(".", sl, sc); }
+        if (c == '@') { return sym("@", sl, sc); }
+        if (c == '=') {
+            if (eat('=')) { return sym("==", sl, sc); }
+            if (eat('>')) { return sym("=>", sl, sc); }
+            return sym("=", sl, sc);
+        }
+        if (c == '!') {
+            if (eat('=')) { return sym("!=", sl, sc); }
+            return sym("!", sl, sc);
+        }
+        if (c == '<') {
+            if (eat('=')) { return sym("<=", sl, sc); }
+            return sym("<", sl, sc);
+        }
+        if (c == '>') {
+            if (eat('=')) { return sym(">=", sl, sc); }
+            return sym(">", sl, sc);
+        }
+        if (c == '&') {
+            if (eat('&')) { return sym("&&", sl, sc); }
+            fail("unexpected `&`", sl, sc);
+            return sym("&", sl, sc);
+        }
+        if (c == '|') {
+            if (eat('|')) { return sym("||", sl, sc); }
+            fail("unexpected `|`", sl, sc);
+            return sym("|", sl, sc);
+        }
+        if (c == '?') {
+            if (eat('?')) { return sym("??", sl, sc); }
+            return sym("?", sl, sc);
+        }
+        if (c == '+') {
+            if (eat('+')) { return sym("++", sl, sc); }
+            if (eat('=')) { return sym("+=", sl, sc); }
+            return sym("+", sl, sc);
+        }
+        if (c == '-') {
+            if (eat('-')) { return sym("--", sl, sc); }
+            if (eat('=')) { return sym("-=", sl, sc); }
+            return sym("-", sl, sc);
+        }
+        if (c == '*') {
+            if (eat('=')) { return sym("*=", sl, sc); }
+            return sym("*", sl, sc);
+        }
+        if (c == '/') {
+            if (eat('=')) { return sym("/=", sl, sc); }
+            return sym("/", sl, sc);
+        }
+        if (c == '%') {
+            if (eat('=')) { return sym("%=", sl, sc); }
+            return sym("%", sl, sc);
+        }
+        fail($"unexpected character `{c}`", sl, sc);
+        return sym("?", sl, sc);
+    }
+
+    private next(): Token {
+        let sl = line;
+        let sc = col;
+        let c = peek();
+        if (c == '\0') { return new Token("eof", "", sl, sc); }
+        if (isAlpha(c)) {
+            let start = pos;
+            while (isAlnum(peek())) { bump(); }
+            return new Token("ident", src.substring(start, pos - start), sl, sc);
+        }
+        if (isDigit(c)) { return number(sl, sc); }
+        if (c == '"') {
+            bump();
+            stringBody(sl, sc);
+            return new Token("str", "", sl, sc);
+        }
+        if (c == '$') {
+            if (peekAt(1) == '"') {
+                bump();
+                bump();
+                interpBody(sl, sc);
+                return new Token("interp", "", sl, sc);
+            }
+            bump();
+            fail("unexpected `$`", sl, sc);
+            return new Token("sym", "$", sl, sc);
+        }
+        if (c == '\'') { return charLiteral(sl, sc); }
+        return operator(sl, sc);
+    }
+
+    // All tokens, ending with "eof". Check `error` afterwards.
+    public lex(): List<Token> {
+        let out = new List<Token>();
+        while (error == "") {
+            skipTrivia();
+            if (error != "") { break; }
+            let t = next();
+            let done = t.kind == "eof";
+            out.add(t);
+            if (done) { break; }
+        }
+        return out;
+    }
+}
+
+public class Program {
+    public static main(args: string[]): int {
+        if (args.length < 1) {
+            Console.error("usage: lexer <file.ioc>");
+            return 2;
+        }
+        let path = args[0];
+        match (File.readText(path)) {
+            None => {
+                Console.error($"cannot read {path}");
+                return 2;
+            }
+            Some(text) => {
+                let lx = new Lexer(text);
+                let toks = lx.lex();
+                if (lx.error != "") {
+                    Console.error($"error {lx.errLine}:{lx.errCol} {lx.error}");
+                    return 1;
+                }
+                for (let t in toks) {
+                    Console.println($"{t.line}:{t.col} {t.kind} {t.text}");
+                }
+                return 0;
+            }
+        }
+    }
+}

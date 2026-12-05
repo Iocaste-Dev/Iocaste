@@ -400,8 +400,9 @@ fn cmd_ast(args: &[String]) -> i32 {
 }
 
 fn cmd_tokens(args: &[String]) -> i32 {
-    let Some(file) = args.first() else {
-        eprintln!("usage: ioc tokens <file.ioc>");
+    let canon = args.iter().any(|a| a == "--canon");
+    let Some(file) = args.iter().find(|a| !a.starts_with("--")) else {
+        eprintln!("usage: ioc tokens [--canon] <file.ioc>");
         return 2;
     };
     let src = match read_source(Path::new(file)) {
@@ -411,7 +412,23 @@ fn cmd_tokens(args: &[String]) -> i32 {
     match lexer::lex(&src) {
         Ok(toks) => {
             for t in toks {
-                println!("{:>4}:{:<3} {:?}", t.span.line, t.span.col, t.tok);
+                if canon {
+                    // a plain format both the Rust lexer and the Iocaste lexer (src/cmd/ioc/lexer.ioc) can print
+                    use iocaste::lexer::Tok;
+                    let (kind, text) = match &t.tok {
+                        Tok::Ident(s) => ("ident", s.clone()),
+                        Tok::Int { text, suffix } => ("int", format!("{}{}", text, suffix)),
+                        Tok::Float { text, suffix } => ("float", format!("{}{}", text, suffix)),
+                        Tok::Str(_) => ("str", String::new()),
+                        Tok::Interp(_) => ("interp", String::new()),
+                        Tok::Char(_) => ("char", String::new()),
+                        Tok::Eof => ("eof", String::new()),
+                        other => ("sym", other.symbol().to_string()),
+                    };
+                    println!("{}:{} {} {}", t.span.line, t.span.col, kind, text);
+                } else {
+                    println!("{:>4}:{:<3} {:?}", t.span.line, t.span.col, t.tok);
+                }
             }
             0
         }
