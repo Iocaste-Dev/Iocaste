@@ -1,6 +1,6 @@
 [package]
 name = "iocaste"
-version = "0.3.1-alpha"
+version = "0.4.0-alpha"
 edition = "2021"
 description = "The Iocaste programming language: compiler front-end (lexer, parser, AST, type and ownership checker, C backend)"
 license = "MIT"
@@ -14,8 +14,3 @@ name = "ioc"
 path = "src/main.rs"
 
 # No external dependencies on purpose: builds offline and compiles fast.
-
-[profile.release]
-opt-level = 3
-lto = true
-codegen-units = 1

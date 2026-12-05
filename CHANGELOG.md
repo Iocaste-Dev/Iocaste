@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.4.0-alpha (Step 17): a parser written in Iocaste, and an `ioc1` that checks itself
+
+- **`src/cmd/ioc/parser.ioc`**: a complete recursive-descent parser for Iocaste, written in Iocaste (~700 lines): declarations, members, properties, generics and `where`, enums, statements, every expression level, `match` and patterns, and the `{...}` holes of interpolated strings (re-lexed and parsed recursively). It is a recognizer for now (no tree yet) but reports the first syntax error with the **same line, column and message** as the Rust parser.
+- **`src/cmd/ioc/ioc1.ioc`**: the first program of the self-hosted compiler. `ioc1 tokens f` and `ioc1 parse f`. Build: `ioc build src/cmd/ioc/ioc1.ioc src/cmd/ioc/lexer.ioc src/cmd/ioc/parser.ioc`.
+- **Differential test** (`bootstrap/tests/selfhost.rs`): `ioc1` is compared with the Rust lexer/parser on every `.ioc` file in the repo and on ~4,700 broken variants of them (each line deleted, characters deleted/inserted). 0 differences. (This found 3 lexer message/position differences, now fixed.)
+- Lexer: tokens carry their end position; interpolation holes are collected.
+- `ioc parse <file>` prints `ok` or `error line:col message` (the comparison format).
+- Build fix: `[profile.release]` moved to the workspace root (removes the Cargo warning); README: use `cargo install --path bootstrap` (the root is a virtual workspace, `--path .` fails).
+
 ## v0.3.1-alpha (Step 16): the first piece of the compiler written in Iocaste
 
 - **`src/cmd/ioc/lexer.ioc`**: the full Iocaste lexer, written in Iocaste (~400 lines): identifiers, numbers (hex/binary/exponent/suffix rules), strings, interpolated strings with nested holes, chars, comments, all operators, and the same error messages and positions as the Rust lexer. Build it with `ioc build src/cmd/ioc/lexer.ioc`, run `build/lexer file.ioc`.

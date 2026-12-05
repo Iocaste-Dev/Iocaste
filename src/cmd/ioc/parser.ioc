@@ -1,0 +1,932 @@
+// The Iocaste parser, written in Iocaste. Stage 1 of self-hosting, part 2.
+//
+// It is a recognizer: it accepts exactly the programs the Rust parser accepts and reports the first
+// syntax error with the same position and message. It does not build a tree yet (that needs enums with
+// payloads and Dictionary<K,V> in the stdlib). One known gap: `{...}` holes inside `$"..."` strings
+// are skipped, not parsed.
+namespace IocC;
+
+import Ioc.Collections;
+
+public class Parser {
+    private kinds: List<string>;
+    private texts: List<string>;
+    private lines: List<int>;
+    private cols: List<int>;
+    private endLines: List<int>;
+    private endCols: List<int>;
+    private pos: int;
+    public bad: bool;
+    public error: string;
+    public errLine: int;
+    public errCol: int;
+    // what the expression parsed last looked like: "ident", "member", "index" or "other"; and where it starts
+    private eKind: string;
+    private eLine: int;
+    private eCol: int;
+    // holes of interpolated strings, in token order; `holeNext` is the first one not parsed yet
+    private holeTok: List<int>;
+    private holeSrc: List<string>;
+    private holeLine: List<int>;
+    private holeCol: List<int>;
+    private holeNext: int;
+
+    public constructor() {
+        this.holeTok = new List<int>();
+        this.holeSrc = new List<string>();
+        this.holeLine = new List<int>();
+        this.holeCol = new List<int>();
+        this.holeNext = 0;
+        this.kinds = new List<string>();
+        this.texts = new List<string>();
+        this.lines = new List<int>();
+        this.cols = new List<int>();
+        this.endLines = new List<int>();
+        this.endCols = new List<int>();
+        this.pos = 0;
+        this.bad = false;
+        this.error = "";
+        this.errLine = 0;
+        this.errCol = 0;
+        this.eKind = "other";
+        this.eLine = 0;
+        this.eCol = 0;
+    }
+
+    public add(kind: string, text: string, line: int, col: int, endLine: int, endCol: int): void {
+        kinds.add(kind);
+        texts.add(text);
+        lines.add(line);
+        cols.add(col);
+        endLines.add(endLine);
+        endCols.add(endCol);
+    }
+
+    public addHole(token: int, src: string, line: int, col: int): void {
+        holeTok.add(token);
+        holeSrc.add(src);
+        holeLine.add(line);
+        holeCol.add(col);
+    }
+
+    // Parse the holes that belong to the interpolated string at token index `index`.
+    private parseHoles(index: int): void {
+        while (!bad && holeNext < holeTok.count && holeTok.get(holeNext) == index) {
+            let src = holeSrc.get(holeNext);
+            let l = holeLine.get(holeNext);
+            let c = holeCol.get(holeNext);
+            holeNext += 1;
+            let lx = new Lexer(src);
+            lx.startAt(l, c);
+            let toks = lx.lex();
+            if (lx.error != "") {
+                fail(lx.error, lx.errLine, lx.errCol);
+                return;
+            }
+            let sub = new Parser();
+            for (let t in toks) {
+                sub.add(t.kind, t.text, t.line, t.col, t.endLine, t.endCol);
+            }
+            for (var i = 0; i < lx.holeTok.count; i++) {
+                sub.addHole(lx.holeTok.get(i), lx.holeSrc.get(i), lx.holeLine.get(i), lx.holeCol.get(i));
+            }
+            sub.parseExpr();
+            if (!sub.bad && !sub.isEof()) { sub.unexpected("`}` after the interpolated expression"); }
+            if (sub.bad) {
+                fail(sub.error, sub.errLine, sub.errCol);
+                return;
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ helpers
+
+    private last(): int => kinds.count - 1;
+
+    private fail(message: string, line: int, col: int): void {
+        if (!bad) {
+            bad = true;
+            error = message;
+            errLine = line;
+            errCol = col;
+        }
+        pos = last();
+    }
+
+    private at(i: int): int {
+        if (i > last()) { return last(); }
+        return i;
+    }
+
+    private kind(): string => kinds.get(pos);
+    private text(): string => texts.get(pos);
+    private line(): int => lines.get(pos);
+    private col(): int => cols.get(pos);
+
+    private bump(): void {
+        if (pos < last()) { pos += 1; }
+    }
+
+    private isSym(s: string): bool => kind() == "sym" && text() == s;
+    private isSymAt(n: int, s: string): bool {
+        let i = at(pos + n);
+        return kinds.get(i) == "sym" && texts.get(i) == s;
+    }
+    private isKw(s: string): bool => kind() == "ident" && text() == s;
+    public isEof(): bool => kind() == "eof";
+
+    private eatSym(s: string): bool {
+        if (isSym(s)) {
+            bump();
+            return true;
+        }
+        return false;
+    }
+
+    private eatKw(s: string): bool {
+        if (isKw(s)) {
+            bump();
+            return true;
+        }
+        return false;
+    }
+
+    private static reserved(word: string): bool {
+        let all = " namespace import class interface enum struct record public private protected internal static abstract override virtual sealed readonly async partial unsafe constructor destructor let var if else while for in return break continue new match spawn true false this base ref mut await null throw try catch finally ";
+        return all.contains(" " + word + " ");
+    }
+
+    private static isModifier(word: string): bool {
+        let all = " public private protected internal static abstract override virtual sealed readonly async partial unsafe ";
+        return all.contains(" " + word + " ");
+    }
+
+    private describe(): string {
+        let k = kind();
+        if (k == "ident") {
+            if (reserved(text())) { return $"keyword `{text()}`"; }
+            return $"identifier `{text()}`";
+        }
+        if (k == "int" || k == "float") { return $"number `{text()}`"; }
+        if (k == "str") { return "a string literal"; }
+        if (k == "interp") { return "an interpolated string"; }
+        if (k == "char") { return "a character literal"; }
+        if (k == "eof") { return "end of file"; }
+        return $"`{text()}`";
+    }
+
+    public unexpected(expected: string): void {
+        fail($"expected {expected}, found {describe()}", line(), col());
+    }
+
+    private expectSym(s: string): void {
+        if (isSym(s)) {
+            bump();
+            return;
+        }
+        // A missing `;` `)` `]` is reported right after the previous token.
+        if ((s == ";" || s == ")" || s == "]") && pos > 0) {
+            fail($"expected `{s}`, found {describe()}", endLines.get(pos - 1), endCols.get(pos - 1));
+            return;
+        }
+        unexpected($"`{s}`");
+    }
+
+    private expectKw(k: string): void {
+        if (isKw(k)) {
+            bump();
+        } else {
+            unexpected($"`{k}`");
+        }
+    }
+
+    // A non-reserved identifier; returns its text ("" on error).
+    private ident(what: string): string {
+        if (kind() == "ident") {
+            let s = text();
+            if (reserved(s)) {
+                fail($"`{s}` is a reserved word and cannot be used as {what}", line(), col());
+                return "";
+            }
+            bump();
+            return s;
+        }
+        unexpected(what);
+        return "";
+    }
+
+    private plainIdentAt(n: int): bool {
+        let i = at(pos + n);
+        return kinds.get(i) == "ident" && !reserved(texts.get(i));
+    }
+
+    // a.b.c  (returns the last segment)
+    private path(what: string): string {
+        var name = ident(what);
+        while (!bad && isSym(".") && plainIdentAt(1)) {
+            bump();
+            name = ident(what);
+        }
+        return name;
+    }
+
+    // -------------------------------------------------------------- items
+
+    public parseFile(): void {
+        parseItems(false);
+    }
+
+    private parseItems(inBlock: bool): void {
+        while (!bad) {
+            if (inBlock && isSym("}")) { return; }
+            if (isEof()) {
+                if (inBlock) { unexpected("`}`"); }
+                return;
+            }
+            parseItem(inBlock);
+        }
+    }
+
+    private parseItem(inBlock: bool): void {
+        if (isKw("import")) {
+            bump();
+            path("a namespace path");
+            expectSym(";");
+            return;
+        }
+        if (isKw("namespace")) {
+            parseNamespace(inBlock);
+            return;
+        }
+        parseAttributes();
+        parseModifiers();
+        let k = if_kw();
+        if (k == "class" || k == "struct" || k == "record" || k == "interface") {
+            parseTypeDecl();
+        } else if (k == "enum") {
+            parseEnum();
+        } else if (k == "func" || k == "fn" || k == "function" || k == "def") {
+            fail("functions cannot be declared at the top level", line(), col());
+        } else {
+            unexpected("a declaration (`class`, `interface`, `enum`, `struct`, `record`, `namespace` or `import`)");
+        }
+    }
+
+    // the current identifier-or-keyword word, or ""
+    private if_kw(): string {
+        if (kind() == "ident") { return text(); }
+        return "";
+    }
+
+    private parseNamespace(inBlock: bool): void {
+        let sl = line();
+        let sc = col();
+        bump();
+        path("a namespace name");
+        if (bad) { return; }
+        if (eatSym(";")) {
+            if (inBlock) {
+                fail("a file-scoped `namespace X;` is not allowed inside a namespace block", sl, sc);
+                return;
+            }
+            parseItems(false);
+            return;
+        }
+        expectSym("{");
+        parseItems(true);
+        expectSym("}");
+    }
+
+    private parseAttributes(): void {
+        while (!bad && isSym("@")) {
+            bump();
+            path("an attribute name");
+            if (isSym("(")) { parseArgs(); }
+        }
+    }
+
+    private parseModifiers(): void {
+        var seen = " ";
+        while (!bad && kind() == "ident" && isModifier(text())) {
+            let m = text();
+            if (seen.contains(" " + m + " ")) {
+                fail($"duplicate modifier `{m}`", line(), col());
+                return;
+            }
+            seen = seen + m + " ";
+            bump();
+        }
+    }
+
+    // Returns the declared parameter names as " T U ".
+    private parseGenericParams(): string {
+        var names = " ";
+        if (!eatSym("<")) { return names; }
+        while (!bad) {
+            let n = ident("a type parameter name");
+            names = names + n + " ";
+            if (!eatSym(",")) { break; }
+        }
+        expectSym(">");
+        return names;
+    }
+
+    private parseTypeDecl(): void {
+        let kw = text();
+        bump();
+        ident("a type name");
+        let generics = parseGenericParams();
+        if (kw == "record" && isSym("(")) { parseParams(); }
+        if (eatSym(":")) {
+            while (!bad) {
+                parseType(false);
+                if (!eatSym(",")) { break; }
+            }
+        }
+        while (!bad && isKw("where")) {
+            bump();
+            let nl = line();
+            let nc = col();
+            let name = ident("a type parameter name");
+            expectSym(":");
+            while (!bad) {
+                parseType(false);
+                if (!eatSym(",")) { break; }
+            }
+            if (!bad && !generics.contains(" " + name + " ")) {
+                fail($"`where` refers to unknown type parameter `{name}`", nl, nc);
+            }
+        }
+        if (bad) { return; }
+        if (kw == "record" && eatSym(";")) { return; }
+        let ol = line();
+        let oc = col();
+        expectSym("{");
+        parseMembers(ol, oc);
+        expectSym("}");
+    }
+
+    private parseEnum(): void {
+        bump();
+        ident("an enum name");
+        parseGenericParams();
+        expectSym("{");
+        while (!bad && !isSym("}")) {
+            ident("a variant name");
+            if (isSym("(")) { parseParams(); }
+            if (eatSym("=")) { parseExpr(); }
+            if (!eatSym(",")) { break; }
+        }
+        expectSym("}");
+    }
+
+    // ------------------------------------------------------------ members
+
+    private parseMembers(ol: int, oc: int): void {
+        while (!bad && !isSym("}")) {
+            if (isEof()) {
+                fail("unclosed type body: missing `}`", ol, oc);
+                return;
+            }
+            parseMember();
+        }
+    }
+
+    private parseMember(): void {
+        parseAttributes();
+        parseModifiers();
+        if (bad) { return; }
+        let k = if_kw();
+        if (k == "class" || k == "struct" || k == "record" || k == "interface") {
+            parseTypeDecl();
+            return;
+        }
+        if (k == "enum") {
+            parseEnum();
+            return;
+        }
+        if (k == "constructor") {
+            bump();
+            parseParams();
+            parseBlock();
+            return;
+        }
+        if (k == "destructor") {
+            bump();
+            expectSym("(");
+            expectSym(")");
+            parseBlock();
+            return;
+        }
+        ident("a member name");
+        if (bad) { return; }
+        if (isSym("(") || isSym("<")) {
+            parseGenericParams();
+            parseParams();
+            if (eatSym(":")) { parseType(true); }
+            parseBody();
+            return;
+        }
+        if (eatSym(":")) {
+            parseType(true);
+            if (isSym("{")) {
+                parseAccessors();
+                if (eatSym("=")) {
+                    parseExpr();
+                    expectSym(";");
+                }
+                return;
+            }
+            if (isSym("=>")) {
+                bump();
+                parseExpr();
+                expectSym(";");
+                return;
+            }
+            if (eatSym("=")) { parseExpr(); }
+            expectSym(";");
+            return;
+        }
+        unexpected("`(` or `:` after the member name");
+    }
+
+    private parseAccessors(): void {
+        let ol = line();
+        let oc = col();
+        expectSym("{");
+        var count = 0;
+        while (!bad && !isSym("}")) {
+            parseModifiers();
+            if (isKw("get") || isKw("set")) {
+                bump();
+            } else {
+                unexpected("`get` or `set`");
+                return;
+            }
+            parseBody();
+            count += 1;
+        }
+        expectSym("}");
+        if (!bad && count == 0) { fail("a property needs at least one accessor", ol, oc); }
+    }
+
+    // `=> expr;`, `{ ... }` or `;`
+    private parseBody(): void {
+        if (eatSym("=>")) {
+            parseExpr();
+            expectSym(";");
+        } else if (isSym("{")) {
+            parseBlock();
+        } else if (eatSym(";")) {
+            return;
+        } else {
+            unexpected("`=>`, `{` or `;`");
+        }
+    }
+
+    private parseParams(): void {
+        expectSym("(");
+        while (!bad && !isSym(")")) {
+            ident("a parameter name");
+            expectSym(":");
+            parseType(true);
+            if (eatSym("=")) { parseExpr(); }
+            if (!eatSym(",")) { break; }
+        }
+        expectSym(")");
+    }
+
+    // -------------------------------------------------------------- types
+
+    private parseType(allowSuffix: bool): void {
+        if (eatKw("ref")) {
+            parseType(allowSuffix);
+            return;
+        }
+        if (isKw("mut")) {
+            bump();
+            expectKw("ref");
+            parseType(allowSuffix);
+            return;
+        }
+        path("a type name");
+        if (isSym("<")) { parseTypeArgs(); }
+        if (allowSuffix) {
+            while (!bad) {
+                if (isSym("[") && isSymAt(1, "]")) {
+                    bump();
+                    bump();
+                } else if (isSym("?")) {
+                    bump();
+                } else {
+                    break;
+                }
+            }
+        }
+    }
+
+    private parseTypeArgs(): void {
+        expectSym("<");
+        while (!bad) {
+            parseType(true);
+            if (!eatSym(",")) { break; }
+        }
+        expectSym(">");
+    }
+
+    // --------------------------------------------------------- statements
+
+    private parseBlock(): void {
+        let ol = line();
+        let oc = col();
+        expectSym("{");
+        while (!bad && !isSym("}")) {
+            if (isEof()) {
+                fail("unclosed block: missing `}`", ol, oc);
+                return;
+            }
+            parseStmt();
+        }
+        expectSym("}");
+    }
+
+    private parseLocalRest(name: string, sl: int, sc: int): void {
+        var hasType = false;
+        var hasInit = false;
+        if (eatSym(":")) {
+            parseType(true);
+            hasType = true;
+        }
+        if (eatSym("=")) {
+            parseExpr();
+            hasInit = true;
+        }
+        if (!bad && !hasType && !hasInit) {
+            fail($"cannot infer the type of `{name}`", sl, sc);
+        }
+    }
+
+    private parseParenCond(): void {
+        expectSym("(");
+        parseExpr();
+        expectSym(")");
+    }
+
+    private parseStmt(): void {
+        let sl = line();
+        let sc = col();
+        if (isSym("{")) {
+            parseBlock();
+            return;
+        }
+        let k = if_kw();
+        if (k == "let" || k == "var") {
+            bump();
+            let name = ident("a variable name");
+            parseLocalRest(name, sl, sc);
+            expectSym(";");
+            return;
+        }
+        if (k == "if") {
+            bump();
+            parseParenCond();
+            parseStmt();
+            if (eatKw("else")) { parseStmt(); }
+            return;
+        }
+        if (k == "while") {
+            bump();
+            parseParenCond();
+            parseStmt();
+            return;
+        }
+        if (k == "for") {
+            parseFor();
+            return;
+        }
+        if (k == "return") {
+            bump();
+            if (!isSym(";")) { parseExpr(); }
+            expectSym(";");
+            return;
+        }
+        if (k == "break" || k == "continue") {
+            bump();
+            expectSym(";");
+            return;
+        }
+        if (k == "unsafe") {
+            bump();
+            parseBlock();
+            return;
+        }
+        if (k == "match" || k == "spawn") {
+            parsePrimary();
+            eatSym(";");
+            return;
+        }
+        if (k == "try" || k == "throw" || k == "catch" || k == "finally") {
+            fail("Iocaste has no exceptions", sl, sc);
+            return;
+        }
+        parseExpr();
+        expectSym(";");
+    }
+
+    private parseFor(): void {
+        bump();
+        expectSym("(");
+        if (isSym(";")) {
+            // no initializer
+        } else if (isKw("let") || isKw("var")) {
+            let il = line();
+            let ic = col();
+            bump();
+            let name = ident("a variable name");
+            if (eatKw("in")) {
+                parseExpr();
+                expectSym(")");
+                parseStmt();
+                return;
+            }
+            parseLocalRest(name, il, ic);
+        } else {
+            parseExpr();
+        }
+        expectSym(";");
+        if (!isSym(";")) { parseExpr(); }
+        expectSym(";");
+        if (!isSym(")")) { parseExpr(); }
+        expectSym(")");
+        parseStmt();
+    }
+
+    // -------------------------------------------------------- expressions
+
+    public parseExpr(): void {
+        parseAssign();
+    }
+
+    private parseAssign(): void {
+        parseCoalesce();
+        if (bad) { return; }
+        var isAssign = false;
+        if (kind() == "sym") {
+            let t = text();
+            isAssign = t == "=" || t == "+=" || t == "-=" || t == "*=" || t == "/=" || t == "%=";
+        }
+        if (!isAssign) { return; }
+        let l = eLine;
+        let c = eCol;
+        if (!(eKind == "ident" || eKind == "member" || eKind == "index")) {
+            fail("invalid assignment target", l, c);
+            return;
+        }
+        bump();
+        parseAssign();
+        eKind = "other";
+        eLine = l;
+        eCol = c;
+    }
+
+    private parseCoalesce(): void {
+        parseBinary(0);
+        if (!bad && isSym("??")) {
+            let l = eLine;
+            let c = eCol;
+            bump();
+            parseCoalesce();
+            eKind = "other";
+            eLine = l;
+            eCol = c;
+        }
+    }
+
+    private binopAt(level: int): bool {
+        if (kind() != "sym") { return false; }
+        let t = text();
+        if (level == 0) { return t == "||"; }
+        if (level == 1) { return t == "&&"; }
+        if (level == 2) { return t == "==" || t == "!="; }
+        if (level == 3) { return t == "<" || t == ">" || t == "<=" || t == ">="; }
+        if (level == 4) { return t == "+" || t == "-"; }
+        return t == "*" || t == "/" || t == "%";
+    }
+
+    // Binary operators, lowest precedence (`||`, level 0) to highest (`* / %`, level 5).
+    private parseBinary(level: int): void {
+        if (level > 5) {
+            parseUnary();
+            return;
+        }
+        parseBinary(level + 1);
+        let l = eLine;
+        let c = eCol;
+        while (!bad && binopAt(level)) {
+            bump();
+            parseBinary(level + 1);
+            eKind = "other";
+            eLine = l;
+            eCol = c;
+        }
+    }
+
+    private parseUnary(): void {
+        let l = line();
+        let c = col();
+        if (isSym("-") || isSym("!")) {
+            bump();
+            parseUnary();
+        } else if (isKw("ref") || isKw("await")) {
+            bump();
+            parseUnary();
+        } else if (isKw("mut")) {
+            bump();
+            expectKw("ref");
+            parseUnary();
+        } else {
+            parsePostfix();
+            return;
+        }
+        eKind = "other";
+        eLine = l;
+        eCol = c;
+    }
+
+    private parsePostfix(): void {
+        parsePrimary();
+        let l = eLine;
+        let c = eCol;
+        while (!bad && kind() == "sym") {
+            if (isSym(".")) {
+                bump();
+                ident("a member name");
+                eKind = "member";
+            } else if (isSym("(")) {
+                parseArgs();
+                eKind = "other";
+            } else if (isSym("[")) {
+                bump();
+                parseExpr();
+                expectSym("]");
+                eKind = "index";
+            } else if (isSym("?") || isSym("++") || isSym("--")) {
+                bump();
+                eKind = "other";
+            } else {
+                break;
+            }
+            eLine = l;
+            eCol = c;
+        }
+    }
+
+    private parseArgs(): void {
+        expectSym("(");
+        while (!bad && !isSym(")")) {
+            parseExpr();
+            if (!eatSym(",")) { break; }
+        }
+        expectSym(")");
+    }
+
+    private parsePrimary(): void {
+        let l = line();
+        let c = col();
+        let k = kind();
+        if (k == "int" || k == "float" || k == "str" || k == "char" || k == "interp") {
+            let index = pos;
+            bump();
+            if (k == "interp") { parseHoles(index); }
+            eKind = "other";
+            eLine = l;
+            eCol = c;
+            return;
+        }
+        if (k == "sym") {
+            if (isSym("(")) {
+                bump();
+                parseExpr();
+                expectSym(")");
+                return; // a parenthesized expression is the inner expression
+            }
+            if (isSym("[")) {
+                bump();
+                while (!bad && !isSym("]")) {
+                    parseExpr();
+                    if (!eatSym(",")) { break; }
+                }
+                expectSym("]");
+                eKind = "other";
+                eLine = l;
+                eCol = c;
+                return;
+            }
+            fail($"expected an expression, found {describe()}", l, c);
+            return;
+        }
+        if (k == "ident") {
+            let s = text();
+            if (s == "true" || s == "false" || s == "this" || s == "base") {
+                bump();
+            } else if (s == "new") {
+                bump();
+                parseType(false);
+                if (!bad && !isSym("(")) {
+                    unexpected("`(` after the type in `new`");
+                    return;
+                }
+                parseArgs();
+            } else if (s == "match") {
+                parseMatch();
+            } else if (s == "spawn") {
+                bump();
+                parseBlock();
+            } else if (s == "return") {
+                bump();
+                let ends = isSym(";") || isSym(")") || isSym("}") || isSym("]") || isSym(",") || isEof();
+                if (!ends) { parseExpr(); }
+            } else if (s == "null") {
+                fail("Iocaste has no `null`", l, c);
+                return;
+            } else if (s == "try" || s == "throw" || s == "catch" || s == "finally") {
+                fail("Iocaste has no exceptions", l, c);
+                return;
+            } else if (reserved(s)) {
+                fail($"expected an expression, found keyword `{s}`", l, c);
+                return;
+            } else {
+                bump();
+                eKind = "ident";
+                eLine = l;
+                eCol = c;
+                return;
+            }
+            eKind = "other";
+            eLine = l;
+            eCol = c;
+            return;
+        }
+        fail($"expected an expression, found {describe()}", l, c);
+    }
+
+    private parseMatch(): void {
+        bump();
+        parseParenCond();
+        let ol = line();
+        let oc = col();
+        expectSym("{");
+        while (!bad && !isSym("}")) {
+            if (isEof()) {
+                fail("unclosed `match`: missing `}`", ol, oc);
+                return;
+            }
+            parsePattern();
+            if (eatKw("if")) { parseExpr(); }
+            expectSym("=>");
+            var wasBlock = false;
+            if (isSym("{")) {
+                parseBlock();
+                wasBlock = true;
+            } else {
+                parseExpr();
+            }
+            let comma = eatSym(",");
+            if (!bad && !comma && !wasBlock && !isSym("}")) {
+                unexpected("`,` or `}` after the match arm");
+            }
+        }
+        expectSym("}");
+    }
+
+    private parsePattern(): void {
+        let k = kind();
+        let l = line();
+        let c = col();
+        if (k == "int" || k == "float" || k == "str" || k == "char") {
+            parsePrimary();
+        } else if (isSym("-")) {
+            bump();
+            if (!(kind() == "int" || kind() == "float")) {
+                unexpected("a number after `-` in a pattern");
+                return;
+            }
+            parsePrimary();
+        } else if (isKw("true") || isKw("false")) {
+            parsePrimary();
+        } else if (isKw("_")) {
+            bump();
+        } else if (k == "ident") {
+            path("a pattern");
+            if (eatSym("(")) {
+                while (!bad && !isSym(")")) {
+                    parsePattern();
+                    if (!eatSym(",")) { break; }
+                }
+                expectSym(")");
+            }
+        } else {
+            fail($"expected a pattern, found {describe()}", l, c);
+        }
+    }
+}

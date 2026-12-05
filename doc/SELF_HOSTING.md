@@ -55,5 +55,6 @@ because writing it in Iocaste is cheaper than writing it twice.
 
 ## Status
 
-- Lexer: ported (`src/cmd/ioc/lexer.ioc`), verified identical to the Rust lexer on all repo sources by `bootstrap/tests/selfhost.rs`.
-- Next: parser + AST (needs `Dictionary<K,V>`, enums with object payloads, `StringBuilder`).
+- Lexer: ported (`src/cmd/ioc/lexer.ioc`).
+- Parser: ported as a recognizer (`src/cmd/ioc/parser.ioc`), identical results and error messages to the Rust parser on the repo and on ~4,700 mutants (`bootstrap/tests/selfhost.rs`).
+- Next: build a real AST (class hierarchy), then symbols/checker, then the C generator. Needs `Dictionary<K,V>`, `StringBuilder`.

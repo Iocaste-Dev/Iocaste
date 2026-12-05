@@ -1,0 +1,58 @@
+// ioc1: the Iocaste compiler written in Iocaste. So far: `tokens` and `parse`.
+//
+//   ioc1 tokens <file.ioc>     the token stream, same text as `ioc tokens --canon`
+//   ioc1 parse  <file.ioc>     `ok`, or `error line:col message` for the first syntax error
+namespace IocC;
+
+import Ioc.Console;
+import Ioc.IO;
+import Ioc.Collections;
+
+public class Program {
+    public static main(args: string[]): int {
+        if (args.length < 2) {
+            Console.error("usage: ioc1 tokens|parse <file.ioc>");
+            return 2;
+        }
+        let mode = args[0];
+        let path = args[1];
+        match (File.readText(path)) {
+            None => {
+                Console.error($"cannot read {path}");
+                return 2;
+            }
+            Some(text) => {
+                let lx = new Lexer(text);
+                let toks = lx.lex();
+                if (mode == "tokens") {
+                    if (lx.error != "") {
+                        Console.error($"error {lx.errLine}:{lx.errCol} {lx.error}");
+                        return 1;
+                    }
+                    for (let t in toks) {
+                        Console.println($"{t.line}:{t.col} {t.kind} {t.text}");
+                    }
+                    return 0;
+                }
+                if (lx.error != "") {
+                    Console.println($"error {lx.errLine}:{lx.errCol} {lx.error}");
+                    return 1;
+                }
+                let p = new Parser();
+                for (let t in toks) {
+                    p.add(t.kind, t.text, t.line, t.col, t.endLine, t.endCol);
+                }
+                for (var i = 0; i < lx.holeTok.count; i++) {
+                    p.addHole(lx.holeTok.get(i), lx.holeSrc.get(i), lx.holeLine.get(i), lx.holeCol.get(i));
+                }
+                p.parseFile();
+                if (p.bad) {
+                    Console.println($"error {p.errLine}:{p.errCol} {p.error}");
+                    return 1;
+                }
+                Console.println("ok");
+                return 0;
+            }
+        }
+    }
+}

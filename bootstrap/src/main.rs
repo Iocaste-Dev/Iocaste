@@ -46,6 +46,7 @@ fn run(args: &[String]) -> i32 {
         Some("run") => cmd_run(&args[1..]),
         Some("ast") => cmd_ast(&args[1..]),
         Some("tokens") => cmd_tokens(&args[1..]),
+        Some("parse") => cmd_parse(&args[1..]),
         Some("new") => cmd_new(&args[1..]),
         Some(other) => {
             eprintln!("ioc: unknown command `{}`\n", other);
@@ -394,6 +395,28 @@ fn cmd_ast(args: &[String]) -> i32 {
         }
         Err(d) => {
             eprint!("{}", d.render(file, &src));
+            1
+        }
+    }
+}
+
+/// `ioc parse <file>`: `ok`, or `error line:col message` (the format `ioc1 parse` prints, for the self-hosting cross-check).
+fn cmd_parse(args: &[String]) -> i32 {
+    let Some(file) = args.iter().find(|a| !a.starts_with("--")) else {
+        eprintln!("usage: ioc parse <file.ioc>");
+        return 2;
+    };
+    let src = match read_source(Path::new(file)) {
+        Ok(s) => s,
+        Err(c) => return c,
+    };
+    match parser::parse(&src) {
+        Ok(_) => {
+            println!("ok");
+            0
+        }
+        Err(d) => {
+            println!("error {}:{} {}", d.span.line, d.span.col, d.message);
             1
         }
     }

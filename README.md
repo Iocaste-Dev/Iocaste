@@ -18,7 +18,7 @@ cargo build --release          # produces target/release/ioc   (ioc.exe on Windo
 cargo test                     # runs the 27 tests
 ```
 
-Optional: put `target/release` on your PATH, or `cargo install --path .` to get `ioc` everywhere.
+Optional: put `target/release` on your PATH, or `cargo install --path bootstrap` to get `ioc` everywhere (the repository root is a workspace, so `--path .` does not work).
 
 ## Use
 
