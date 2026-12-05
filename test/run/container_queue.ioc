@@ -1,0 +1,30 @@
+// Ioc.Container.Queue<T>: first in, first out, objects freed when dequeued or when the queue goes away.
+namespace T;
+import Ioc.Console;
+import Ioc.Container;
+
+public class Job {
+    public name: string;
+    public constructor(name: string) { this.name = name; }
+    destructor() { Console.println($"done {name}"); }
+}
+
+public class Program {
+    public static main(args: string[]): int {
+        let q = new Queue<Job>();
+        q.enqueue(new Job("a"));
+        q.enqueue(new Job("b"));
+        q.enqueue(new Job("c"));
+        Console.println($"count {q.count} front {q.peek().name}");
+        q.dequeue();
+        Console.println($"front {q.peek().name}");
+        let n = new Queue<int>();
+        for (var i = 1; i <= 3; i++) { n.enqueue(i * 7); }
+        while (!n.isEmpty()) {
+            Console.println($"{n.peek()}");
+            n.dequeue();
+        }
+        Console.println("end");
+        return 0;
+    }
+}

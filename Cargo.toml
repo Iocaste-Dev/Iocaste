@@ -1,21 +1,5 @@
-[package]
-name = "iocaste"
-version = "0.2.0-alpha"
-edition = "2021"
-description = "The Iocaste programming language: compiler front-end (lexer, parser, AST, type and ownership checker, C backend)"
-license = "MIT"
-
-[lib]
-name = "iocaste"
-path = "src/lib.rs"
-
-[[bin]]
-name = "ioc"
-path = "src/main.rs"
-
-# No external dependencies on purpose: builds offline and compiles fast.
-
-[profile.release]
-opt-level = 3
-lto = true
-codegen-units = 1
+# The Iocaste repository. The stage-0 compiler (written in Rust) lives in bootstrap/;
+# the standard library and the runtime live in src/, as in the Go tree.
+[workspace]
+members = ["bootstrap"]
+resolver = "2"

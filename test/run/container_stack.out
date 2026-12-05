@@ -1,0 +1,9 @@
+count 3 top 30 empty false
+count 2 top 20
+empty true
+b
+free 3
+top 2
+end
+free 1
+free 2

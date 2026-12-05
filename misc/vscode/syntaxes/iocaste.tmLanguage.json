@@ -1,0 +1,66 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Iocaste",
+  "scopeName": "source.iocaste",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#numbers" },
+    { "include": "#keywords" },
+    { "include": "#types" },
+    { "include": "#functions" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        { "name": "comment.line.double-slash.iocaste", "match": "//.*$" },
+        { "name": "comment.block.iocaste", "begin": "/\\*", "end": "\\*/" }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.interpolated.iocaste",
+          "begin": "\\$\"", "end": "\"",
+          "patterns": [
+            { "name": "constant.character.escape.iocaste", "match": "\\\\." },
+            { "name": "meta.interpolation.iocaste", "begin": "\\{", "end": "\\}", "patterns": [ { "include": "source.iocaste" } ] }
+          ]
+        },
+        {
+          "name": "string.quoted.double.iocaste",
+          "begin": "\"", "end": "\"",
+          "patterns": [ { "name": "constant.character.escape.iocaste", "match": "\\\\." } ]
+        },
+        { "name": "string.quoted.single.iocaste", "match": "'(\\\\.|[^'\\\\])'" }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        { "name": "constant.numeric.hex.iocaste", "match": "\\b0[xX][0-9a-fA-F_]+\\b" },
+        { "name": "constant.numeric.iocaste", "match": "\\b[0-9][0-9_]*(\\.[0-9_]+)?([eE][+-]?[0-9]+)?\\b" }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        { "name": "keyword.control.iocaste", "match": "\\b(if|else|while|for|in|do|switch|match|case|default|break|continue|return|try|catch|finally|throw|await|spawn|yield)\\b" },
+        { "name": "keyword.declaration.iocaste", "match": "\\b(namespace|import|class|interface|enum|struct|constructor|destructor|extends|where|get|set|let|var|const|new|delete|drop)\\b" },
+        { "name": "storage.modifier.iocaste", "match": "\\b(public|private|protected|internal|static|abstract|virtual|override|sealed|async|readonly|ref|mut|move)\\b" },
+        { "name": "constant.language.iocaste", "match": "\\b(true|false|null|this|base|None)\\b" },
+        { "name": "keyword.operator.word.iocaste", "match": "\\b(is|as|and|or|not)\\b" }
+      ]
+    },
+    "types": {
+      "patterns": [
+        { "name": "support.type.primitive.iocaste", "match": "\\b(int|uint|long|ulong|short|ushort|byte|sbyte|float|double|bool|char|string|void|object)\\b" },
+        { "name": "support.class.iocaste", "match": "\\b(List|Dictionary|Option|Result|Some|Ok|Err|shared|Channel|Task|Canvas|Console|Math)\\b" },
+        { "name": "entity.name.type.iocaste", "match": "\\b[A-Z][A-Za-z0-9_]*\\b" }
+      ]
+    },
+    "functions": {
+      "patterns": [
+        { "name": "entity.name.function.iocaste", "match": "\\b[a-z_][A-Za-z0-9_]*(?=\\s*(<[^>]*>)?\\()" }
+      ]
+    }
+  }
+}

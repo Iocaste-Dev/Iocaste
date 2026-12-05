@@ -1,0 +1,35 @@
+// Ioc.Container.Stack<T> with numbers, text and owned objects.
+namespace T;
+import Ioc.Console;
+import Ioc.Container;
+
+public class Res {
+    public id: int;
+    public constructor(id: int) { this.id = id; }
+    destructor() { Console.println($"free {id}"); }
+}
+
+public class Program {
+    public static main(args: string[]): int {
+        let n = new Stack<int>();
+        n.push(10); n.push(20); n.push(30);
+        Console.println($"count {n.count} top {n.peek()} empty {n.isEmpty()}");
+        n.drop();
+        Console.println($"count {n.count} top {n.peek()}");
+        n.clear();
+        Console.println($"empty {n.isEmpty()}");
+
+        let w = new Stack<string>();
+        w.push("a"); w.push("b");
+        Console.println($"{w.peek()}");
+
+        let r = new Stack<Res>();
+        r.push(new Res(1));
+        r.push(new Res(2));
+        r.push(new Res(3));
+        r.drop();
+        Console.println($"top {r.peek().id}");
+        Console.println("end");
+        return 0;
+    }
+}

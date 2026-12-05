@@ -1,0 +1,22 @@
+{
+  "name": "iocaste",
+  "displayName": "Iocaste",
+  "description": "Syntax highlighting for the Iocaste programming language (.ioc)",
+  "version": "0.0.1",
+  "publisher": "iocaste",
+  "engines": { "vscode": "^1.60.0" },
+  "categories": ["Programming Languages"],
+  "contributes": {
+    "languages": [{
+      "id": "iocaste",
+      "aliases": ["Iocaste", "ioc"],
+      "extensions": [".ioc"],
+      "configuration": "./language-configuration.json"
+    }],
+    "grammars": [{
+      "language": "iocaste",
+      "scopeName": "source.iocaste",
+      "path": "./syntaxes/iocaste.tmLanguage.json"
+    }]
+  }
+}

@@ -1,11 +1,11 @@
-# Iocaste (`.ioc`): v0.2.0-alpha
+# Iocaste (`.ioc`): v0.3.0-alpha
 
 A high-level, OOP-first language that compiles to native code with Rust-style ownership instead of a
 garbage collector. C#-family syntax with TypeScript-style types (`name: Type`).
 
 **Status:** `ioc check` validates syntax, names, types and ownership. `ioc run` already builds and runs programs
 made of classes (fields, constructors, methods, automatic freeing of objects), numbers, strings, loops and calls. Enums with data, `match`, `Result`/`Option` and `?` work too. Inheritance, interfaces and generics come next.
-Try it: `ioc run examples/results.ioc` or `ioc run examples/objects.ioc`. New here? `ioc install` then `ioc doctor`; all commands are in `docs/CLI.md`. See `docs/` for the spec and roadmap.
+Try it: `ioc run examples/results.ioc` or `ioc run examples/objects.ioc`. New here? `ioc install` then `ioc doctor`; all commands are in `doc/CLI.md`. See `doc/` for the spec and roadmap.
 
 ## What you need
 
@@ -66,23 +66,24 @@ and channels, and `examples/features.ioc` for every construct the parser knows.
 
 ## Project layout
 
+The repository is laid out like Go's: the standard library is ordinary source code in `src/`, one folder per package, written in Iocaste itself. See `doc/LAYOUT.md` for the full story.
+
 ```
 iocaste/
-  Cargo.toml
-  src/
-    lib.rs        library entry
-    diag.rs       positions + error rendering
-    lexer.rs      source -> tokens
-    ast.rs        syntax tree types
-    parser.rs     tokens -> syntax tree
-    dump.rs       tree printer (ioc ast)
-    main.rs       the `ioc` command
-  tests/parser.rs
+  bootstrap/      the stage-0 compiler and the `ioc` tool, written in Rust (builds the first ioc)
+  src/            the Iocaste standard library and runtime
+    builtin/        names the compiler knows natively (the prelude)
+    runtime/        the C runtime and the Desktop renderer
+    container/      Ioc.Container: Stack<T>, Queue<T>   (written in Iocaste)
+  test/           run-tests: a program plus its expected output
   examples/       hello.ioc, tasks.ioc, shapes.ioc, ...
-  docs/           language specification
-  GRAMMAR.md      what the parser accepts
-  CHANGELOG.md
+  doc/            language specification, grammar, CLI reference, layout, self-hosting plan
+  lib/            data and generators the build needs (the font generator)
+  misc/           editor support (VS Code syntax highlighting)
+  api/            (coming) the public API listing, checked on every change like Go's api/ folder
 ```
+
+Build the compiler with `cargo build --release` in the repository root. The `ioc` binary carries the standard library inside it.
 
 ## Where this is going
 
@@ -100,6 +101,8 @@ iocaste/
 | v0.0.11 | Generic classes and methods |
 | v0.0.12 | `shared<T>` (reference-counted shared ownership) |
 | v0.1.0 | Tasks (`spawn`) and `Channel<T>` on real threads. Every example now builds and runs |
-| **v0.2.0 (now)** | Desktop, part 1: the software renderer (`Canvas`: shapes, text, PNG output) |
-| v0.2.x | Desktop, part 2: real windows, events, controls |
-| v0.3.0+ | Desktop, Web (WASM), Android, backends, Clusters (API, WebSocket, game), IDE support |
+| v0.2.0 | Desktop, part 1: the software renderer (`Canvas`: shapes, text, PNG output) |
+| **v0.3.0 (now)** | Go-style repository layout; standard library as packages written in Iocaste (`Ioc.Container`), embedded in `ioc` |
+| v0.3.x | Standard library growth toward self-hosting (`strings`, `os`, `io`, `fmt`, `Dictionary`), allocator and stack-allocation speed work |
+| v0.4.0 | Desktop, part 2: real windows, events, controls |
+| later | Self-hosted compiler (`src/cmd/ioc`), Web (WASM), Android, native backend, API / WebSocket / game packages, language server |

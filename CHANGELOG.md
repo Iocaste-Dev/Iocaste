@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.3.0-alpha (Step 15): Go-style layout, and a standard library written in Iocaste
+
+The repository now follows the shape of Go's source tree (see `doc/LAYOUT.md`):
+- `bootstrap/` the Rust compiler and `ioc` tool (stage 0), `src/` the standard library and runtime, `test/` run-tests, `doc/`, `lib/`, `misc/`, `examples/`. `cargo build` / `cargo test` work from the repository root.
+- `src/builtin/` the names the compiler knows natively (was `prelude.ioc`); `src/runtime/` the C runtime and the Desktop renderer (were next to the Rust code).
+
+**Standard-library packages are Iocaste source.**
+- `import Ioc.Container;` loads `src/container/*.ioc` (the folder is the lower-case namespace after `Ioc.`; `Ioc.Net.Http` would be `src/net/http`). Imported packages load transitively; only what you import is compiled.
+- The sources are embedded in the `ioc` binary at build time (`bootstrap/build.rs`, no dependencies). `IOC_STD=<repo>/src` reads them from disk instead, for working on the library without rebuilding.
+- First packages: **`Ioc.Container.Stack<T>`** and **`Ioc.Container.Queue<T>`**, real code compiled by the Iocaste compiler, owning their elements (tested with objects whose destructors print).
+- `ioc std` lists what is available. `ioc check` no longer lists library files as if they were yours.
+
+Also: `test/run/*.ioc` + `.out` golden tests, run by `cargo test`; `misc/vscode/` syntax highlighting for `.ioc`; `lib/fonts/gen_desktop_font.py` regenerates the renderer's font; `doc/SELF_HOSTING.md` (stages, what the compiler still needs, measured speed against Go) and `doc/LAYOUT.md` (the package plan).
+
+Measured, same machine, vs Go 1.24: tight integer loop 1.13 s vs 1.31 s (Iocaste faster); 30M small allocations 0.34 s vs 0.06 s (Go faster: it stack-allocates; Iocaste calls malloc). The allocation gap is the next speed project.
+
+The window layer planned for this step moves to v0.4.0.
+
 ## v0.2.0-alpha (Step 14): Desktop, part 1: the renderer
 
 Decision (yours): Iocaste draws its own UI (a GPU-ready renderer under our own controls, same look on every OS), instead of wrapping each OS's native controls or a web view. This step is the foundation: the drawing engine.

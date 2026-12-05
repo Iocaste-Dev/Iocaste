@@ -1,0 +1,32 @@
+// Ioc.Container.Stack<T>: last in, first out. Owns its elements.
+namespace Ioc.Container;
+
+import Ioc.Collections;
+
+public class Stack<T> {
+    private items: List<T>;
+
+    public constructor() {
+        this.items = new List<T>();
+    }
+
+    public count: int { get => items.count; }
+
+    public isEmpty(): bool => items.count == 0;
+
+    public push(item: T): void {
+        items.add(item);
+    }
+
+    // Look at the top element without removing it.
+    public peek(): ref T => ref items.get(items.count - 1);
+
+    // Remove and drop the top element.
+    public drop(): void {
+        items.removeAt(items.count - 1);
+    }
+
+    public clear(): void {
+        items.clear();
+    }
+}

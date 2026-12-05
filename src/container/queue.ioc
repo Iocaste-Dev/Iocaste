@@ -1,0 +1,33 @@
+// Ioc.Container.Queue<T>: first in, first out. Owns its elements.
+// dequeue() is O(n) for now; a ring buffer replaces it once Iocaste has fixed-size arrays (see doc/SELF_HOSTING.md).
+namespace Ioc.Container;
+
+import Ioc.Collections;
+
+public class Queue<T> {
+    private items: List<T>;
+
+    public constructor() {
+        this.items = new List<T>();
+    }
+
+    public count: int { get => items.count; }
+
+    public isEmpty(): bool => items.count == 0;
+
+    public enqueue(item: T): void {
+        items.add(item);
+    }
+
+    // Look at the front element without removing it.
+    public peek(): ref T => ref items.get(0);
+
+    // Remove (and drop) the front element.
+    public dequeue(): void {
+        items.removeAt(0);
+    }
+
+    public clear(): void {
+        items.clear();
+    }
+}
